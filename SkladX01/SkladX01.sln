@@ -13,6 +13,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HRDB", "HRDB\HRDB.csproj", 
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SkladApi.Tests", "SkladApi.Tests\SkladApi.Tests.csproj", "{233DFE7F-B27C-4A28-ADE3-511C301AD2A1}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ShopApi", "ShopApi\ShopApi.csproj", "{E3F59FFD-E646-4394-8355-E3B5ED5D13CE}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -42,5 +44,9 @@ Global
 		{233DFE7F-B27C-4A28-ADE3-511C301AD2A1}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{233DFE7F-B27C-4A28-ADE3-511C301AD2A1}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{233DFE7F-B27C-4A28-ADE3-511C301AD2A1}.Release|Any CPU.Build.0 = Release|Any CPU
+		{E3F59FFD-E646-4394-8355-E3B5ED5D13CE}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{E3F59FFD-E646-4394-8355-E3B5ED5D13CE}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{E3F59FFD-E646-4394-8355-E3B5ED5D13CE}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{E3F59FFD-E646-4394-8355-E3B5ED5D13CE}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 EndGlobal
