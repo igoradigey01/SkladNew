@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using ShopApi.Dtos;
 using ShopApi.Repositories;
+using ShopApi.Services;
 
 namespace ShopApi.Controllers;
 
@@ -41,7 +42,25 @@ public class ShopProductsController : ControllerBase
         return item is null ? NotFound() : Ok(item);
     }
 
-    /// <summary>Изображение позиции (Номенклатура.Фото).</summary>
+    /// <summary>Список фото позиции (доп. фото витрины или основное).</summary>
+    [HttpGet("{id:int}/photos")]
+    public async Task<ActionResult<IReadOnlyList<ФотоСсылкаDto>>> GetPhotos(
+        int id,
+        CancellationToken cancellationToken)
+    {
+        var item = await _catalog.GetProductAsync(id, cancellationToken);
+
+        if (item is null)
+        {
+            return NotFound();
+        }
+
+        var photos = await _catalog.GetPhotosAsync(id, cancellationToken);
+
+        return Ok(photos);
+    }
+
+    /// <summary>Основное изображение позиции (Номенклатура.Фото).</summary>
     [HttpGet("{id:int}/photo")]
     public async Task<IActionResult> GetPhoto(
         int id,
@@ -54,36 +73,6 @@ public class ShopProductsController : ControllerBase
             return NotFound();
         }
 
-        return File(bytes, DetectContentType(bytes));
-    }
-
-    private static string DetectContentType(byte[] bytes)
-    {
-        if (bytes is [0xFF, 0xD8, 0xFF, ..])
-        {
-            return "image/jpeg";
-        }
-
-        if (bytes is [0x89, 0x50, 0x4E, 0x47, ..])
-        {
-            return "image/png";
-        }
-
-        if (bytes is [0x47, 0x49, 0x46, ..])
-        {
-            return "image/gif";
-        }
-
-        if (bytes is [0x42, 0x4D, ..])
-        {
-            return "image/bmp";
-        }
-
-        if (bytes is [0x52, 0x49, 0x46, 0x46, _, _, _, _, 0x57, 0x45, 0x42, 0x50, ..])
-        {
-            return "image/webp";
-        }
-
-        return "application/octet-stream";
+        return File(bytes, ShopImage.DetectContentType(bytes));
     }
 }

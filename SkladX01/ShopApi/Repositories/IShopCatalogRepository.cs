@@ -21,5 +21,15 @@ public interface IShopCatalogRepository
         int id,
         CancellationToken cancellationToken = default);
 
+    /// <summary>Фото карточки: доп. фото витрины, иначе основное фото.</summary>
+    Task<IReadOnlyList<ФотоСсылкаDto>> GetPhotosAsync(
+        int nomenclatureId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Данные дополнительного фото витрины (ФотоВитрины).</summary>
+    Task<byte[]?> GetWebshopPhotoAsync(
+        int photoId,
+        CancellationToken cancellationToken = default);
+
     Task<byte[]?> GetPhotoAsync(int id, CancellationToken cancellationToken = default);
 }

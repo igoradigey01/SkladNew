@@ -29,6 +29,8 @@ public class SkladContext : DbContext
     public DbSet<Расхождение> Расхождения => Set<Расхождение>();
     public DbSet<Ревизия> Ревизии => Set<Ревизия>();
     public DbSet<Номенклатура> Номенклатуры => Set<Номенклатура>();
+    public DbSet<ТоварВитрины> ТоварыВитрины => Set<ТоварВитрины>();
+    public DbSet<ФотоВитрины> ФотоВитрины => Set<ФотоВитрины>();
     public DbSet<Клиент> Клиенты => Set<Клиент>();
     public DbSet<Поставщик> Поставщики => Set<Поставщик>();
     public DbSet<Склад> Склады => Set<Склад>();
@@ -174,6 +176,41 @@ public class SkladContext : DbContext
             entity.Property(e => e.Активен).HasDefaultValue(true);
             entity.Property(e => e.ПоказыватьВМагазине).HasDefaultValue(false);
             ConfigureAudit(entity);
+        });
+
+        modelBuilder.Entity<ТоварВитрины>(entity =>
+        {
+            entity.ToTable("ТоварВитрины");
+            entity.HasKey(e => e.НоменклатураId);
+            entity.Property(e => e.НоменклатураId).ValueGeneratedNever();
+            entity.Property(e => e.SeoОписание).HasMaxLength(1000);
+            entity.Property(e => e.Наценка).HasPrecision(18, 2);
+            entity.Property(e => e.Порядок).HasDefaultValue(0);
+            entity.Property(e => e.ДатаСоздания)
+                .HasColumnType("datetime")
+                .HasDefaultValueSql("GETDATE()");
+            entity.Property(e => e.ДатаИзменения).HasColumnType("datetime");
+            entity.HasOne(e => e.Номенклатура)
+                .WithMany()
+                .HasForeignKey(e => e.НоменклатураId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<ФотоВитрины>(entity =>
+        {
+            entity.ToTable("ФотоВитрины");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).ValueGeneratedOnAdd();
+            entity.Property(e => e.Данные).HasColumnType("varbinary(max)").IsRequired();
+            entity.Property(e => e.Порядок).HasDefaultValue(0);
+            entity.Property(e => e.ДатаСоздания)
+                .HasColumnType("datetime")
+                .HasDefaultValueSql("GETDATE()");
+            entity.HasIndex(e => new { e.НоменклатураId, e.Порядок });
+            entity.HasOne(e => e.Номенклатура)
+                .WithMany()
+                .HasForeignKey(e => e.НоменклатураId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<Клиент>(entity =>
