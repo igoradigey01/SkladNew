@@ -17,12 +17,12 @@ public class NomenclatureController : ControllerBase
     private const int МаксимальнаяДлинаКраткогоНазвания = 50;
 
     private readonly IНоменклатураRepository _номенклатура;
-    private readonly OllamaEmbeddingService _embeddings;
+    private readonly IEmbeddingService _embeddings;
     private readonly ILogger<NomenclatureController> _logger;
 
     public NomenclatureController(
         IНоменклатураRepository номенклатура,
-        OllamaEmbeddingService embeddings,
+        IEmbeddingService embeddings,
         ILogger<NomenclatureController> logger)
     {
         _номенклатура = номенклатура;
@@ -84,7 +84,7 @@ public class NomenclatureController : ControllerBase
             {
                 row.Id,
                 name = row.Название,
-                score = Math.Round(Cosine(query, ToFloats(row.Вектор)), 4),
+                score = Math.Round(VectorMath.Cosine(query, VectorMath.ToFloats(row.Вектор)), 4),
             })
             .OrderByDescending(item => item.score)
             .Take(Math.Clamp(limit, 1, 50))
@@ -109,14 +109,30 @@ public class NomenclatureController : ControllerBase
         }
 
         var text = q.Trim();
-        var query = await _embeddings.GetEmbeddingAsync(text, cancellationToken);
+
+        float[] query;
+
+        try
+        {
+            query = await _embeddings.GetEmbeddingAsync(text, cancellationToken);
+        }
+        catch (Exception exception)
+            when (!cancellationToken.IsCancellationRequested
+                && exception is HttpRequestException or TaskCanceledException)
+        {
+            _logger.LogWarning(
+                exception, "Эмбеддинг недоступен — лексический fallback в candidates");
+
+            return Ok(await LexicalCandidatesAsync(text, limit));
+        }
+
         var rows = await _номенклатура.GetWithVectorAsync();
 
         var scored = rows
             .Where(row => !FuzzyMatcher.NumbersConflict(text, row.Название))
             .Select(row =>
             {
-                var cosine = Cosine(query, ToFloats(row.Вектор));
+                var cosine = VectorMath.Cosine(query, VectorMath.ToFloats(row.Вектор));
                 var lexical = FuzzyMatcher.Similarity(text, row.Название);
 
                 return new
@@ -133,7 +149,9 @@ public class NomenclatureController : ControllerBase
             .Take(Math.Clamp(limit, 1, 20))
             .ToList();
 
-        return Ok(scored);
+        return scored.Count == 0
+            ? Ok(await LexicalCandidatesAsync(text, limit))
+            : Ok(scored);
     }
 
     /// <summary>
@@ -160,7 +178,7 @@ public class NomenclatureController : ControllerBase
 
                 for (var index = 0; index < chunk.Length; index++)
                 {
-                    await _номенклатура.UpdateVectorAsync(chunk[index].Id, ToBytes(vectors[index]));
+                    await _номенклатура.UpdateVectorAsync(chunk[index].Id, VectorMath.ToBytes(vectors[index]));
                     updated++;
                 }
             }
@@ -316,6 +334,25 @@ public class NomenclatureController : ControllerBase
         try
         {
             var id = await _номенклатура.CreateAsync(request);
+
+            // Пишем вектор сразу, чтобы новая позиция попадала в векторный поиск.
+            try
+            {
+                using var embeddingTimeout = new CancellationTokenSource(
+                    TimeSpan.FromSeconds(10));
+
+                var vector = await _embeddings.GetEmbeddingAsync(
+                    request.Название.Trim(), embeddingTimeout.Token);
+
+                await _номенклатура.UpdateVectorAsync(id, VectorMath.ToBytes(vector));
+            }
+            catch (Exception exception)
+            {
+                _logger.LogWarning(
+                    exception,
+                    "Эмбеддинг новой позиции {Id} не посчитан — достроит backfill",
+                    id);
+            }
 
             return Created(
                 $"/api/nomenclature/{id}",
@@ -477,45 +514,26 @@ public class NomenclatureController : ControllerBase
         }
     }
 
-    private static byte[] ToBytes(float[] vector)
+    /// <summary>Лексический fallback: новые позиции без вектора всё равно находятся.</summary>
+    private async Task<List<object>> LexicalCandidatesAsync(string text, int limit)
     {
-        var bytes = new byte[vector.Length * sizeof(float)];
-        Buffer.BlockCopy(vector, 0, bytes, 0, bytes.Length);
+        var rows = await _номенклатура.QuickSearchAsync(text, limit);
 
-        return bytes;
-    }
+        return rows
+            .Select(row =>
+            {
+                var lexical = FuzzyMatcher.Similarity(text, row.Название);
 
-    private static float[] ToFloats(byte[]? vector)
-    {
-        if (vector is null)
-        {
-            return [];
-        }
-
-        var values = new float[vector.Length / sizeof(float)];
-        Buffer.BlockCopy(vector, 0, values, 0, vector.Length);
-
-        return values;
-    }
-
-    private static double Cosine(float[] left, float[] right)
-    {
-        if (left.Length == 0 || right.Length == 0 || left.Length != right.Length)
-        {
-            return 0;
-        }
-
-        double dot = 0;
-        double normLeft = 0;
-        double normRight = 0;
-
-        for (var index = 0; index < left.Length; index++)
-        {
-            dot += left[index] * right[index];
-            normLeft += left[index] * left[index];
-            normRight += right[index] * right[index];
-        }
-
-        return normLeft == 0 || normRight == 0 ? 0 : dot / (Math.Sqrt(normLeft) * Math.Sqrt(normRight));
+                return (object)new
+                {
+                    row.Id,
+                    name = row.Название,
+                    price = row.ЦенаПродажная,
+                    score = Math.Round(lexical * 0.5, 1),
+                    cosine = (double?)null,
+                    lexical,
+                };
+            })
+            .ToList();
     }
 }

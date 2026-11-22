@@ -176,9 +176,7 @@ public class NomenclatureCreateTests
     private static NomenclatureController CreateController(
         IНоменклатураRepository repository)
     {
-        var embeddings = new OllamaEmbeddingService(
-            new HttpClient(),
-            Options.Create(new OllamaSettings()));
+        var embeddings = new StubEmbeddingService();
 
         return new NomenclatureController(
             repository,

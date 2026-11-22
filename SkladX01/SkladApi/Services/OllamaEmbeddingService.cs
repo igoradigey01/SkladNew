@@ -5,7 +5,7 @@ using Microsoft.Extensions.Options;
 namespace SkladApi.Services;
 
 /// <summary>Получение эмбеддингов из Ollama (модель nomic-embed-text).</summary>
-public sealed class OllamaEmbeddingService
+public sealed class OllamaEmbeddingService : IEmbeddingService
 {
     private readonly HttpClient _http;
     private readonly OllamaSettings _settings;
