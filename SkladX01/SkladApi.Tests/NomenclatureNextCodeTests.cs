@@ -38,9 +38,7 @@ public class NomenclatureNextCodeTests
 
     private static NomenclatureController CreateController(string nextCode)
     {
-        var embeddings = new OllamaEmbeddingService(
-            new HttpClient(),
-            Options.Create(new OllamaSettings()));
+        var embeddings = new StubEmbeddingService();
 
         return new NomenclatureController(
             new StubRepository(nextCode),
