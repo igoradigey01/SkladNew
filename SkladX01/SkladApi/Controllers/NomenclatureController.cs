@@ -34,6 +34,7 @@ public class NomenclatureController : ControllerBase
     [HttpGet]
     public async Task<ActionResult<IReadOnlyList<НоменклатураDto>>> Get(
         [FromQuery] string? q,
+        [FromQuery] bool onlyWebshop = false,
         [FromQuery] int limit = 50)
     {
         var products = await _номенклатура.GetActiveAsync();
@@ -45,6 +46,11 @@ public class NomenclatureController : ControllerBase
                     product.Название.Contains(q, StringComparison.OrdinalIgnoreCase) ||
                     (product.Артикул?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false))
                 .ToList();
+        }
+
+        if (onlyWebshop)
+        {
+            products = products.Where(product => product.ПоказыватьВМагазине).ToList();
         }
 
         return Ok(products.Take(Math.Clamp(limit, 1, 200)).ToList());

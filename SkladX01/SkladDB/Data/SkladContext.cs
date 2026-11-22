@@ -172,6 +172,7 @@ public class SkladContext : DbContext
             entity.Property(e => e.СтранаПроисхождения).HasMaxLength(100);
             entity.Property(e => e.Описание).HasMaxLength(2000);
             entity.Property(e => e.Активен).HasDefaultValue(true);
+            entity.Property(e => e.ПоказыватьВМагазине).HasDefaultValue(false);
             ConfigureAudit(entity);
         });
 

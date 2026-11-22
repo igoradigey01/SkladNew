@@ -57,5 +57,12 @@ public class СоздатьНоменклатуруRequest
     public int БазоваяЕдИзмId { get; set; }
     public decimal? ЦенаЗакупочная { get; set; }
     public decimal? ЦенаПродажная { get; set; }
+
+    /// <summary>
+    /// Флаг витрины. Не задан (null) — выводится из типа:
+    /// ТипId = 1 (Товар) → true, иначе false.
+    /// </summary>
+    public bool? ПоказыватьВМагазине { get; set; }
+
     public List<ЗначениеХарактеристикиRequest> Характеристики { get; set; } = [];
 }

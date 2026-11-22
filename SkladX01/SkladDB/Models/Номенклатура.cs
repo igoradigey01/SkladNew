@@ -23,4 +23,7 @@ public class Номенклатура : AuditableEntity
     public byte[]? Фото { get; set; }
     public string? Описание { get; set; }
     public bool Активен { get; set; }
+
+    /// <summary>Показывать позицию в веб-магазине (флаг витрины).</summary>
+    public bool ПоказыватьВМагазине { get; set; }
 }
