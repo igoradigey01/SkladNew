@@ -42,6 +42,8 @@ builder.Services.Configure<DeepSeekSettings>(
     builder.Configuration.GetSection(DeepSeekSettings.SectionName));
 builder.Services.Configure<AiRouterSettings>(
     builder.Configuration.GetSection(AiRouterSettings.SectionName));
+builder.Services.Configure<EmbeddingBackfillSettings>(
+    builder.Configuration.GetSection(EmbeddingBackfillSettings.SectionName));
 
 builder.Services.AddSingleton<LocalNodeStateTracker>();
 builder.Services.AddSingleton<GpuSlotLimiter>();

@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace SkladApi.Services;
 
@@ -8,23 +9,24 @@ namespace SkladApi.Services;
 /// </summary>
 public sealed class EmbeddingBackfillService : BackgroundService
 {
-    private static readonly TimeSpan Period = TimeSpan.FromMinutes(5);
-    private const int BatchSize = 16;
-
     private readonly IServiceScopeFactory _scopeFactory;
+    private readonly EmbeddingBackfillSettings _settings;
     private readonly ILogger<EmbeddingBackfillService> _logger;
 
     public EmbeddingBackfillService(
         IServiceScopeFactory scopeFactory,
+        IOptions<EmbeddingBackfillSettings> settings,
         ILogger<EmbeddingBackfillService> logger)
     {
         _scopeFactory = scopeFactory;
+        _settings = settings.Value;
         _logger = logger;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        using var timer = new PeriodicTimer(Period);
+        var minutes = Math.Max(1, _settings.IntervalMinutes);
+        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(minutes));
 
         do
         {
@@ -56,7 +58,7 @@ public sealed class EmbeddingBackfillService : BackgroundService
             _logger.LogInformation(
                 "Фоновый backfill эмбеддингов: позиций без вектора {Count}", pending.Count);
 
-            foreach (var chunk in pending.Chunk(BatchSize))
+            foreach (var chunk in pending.Chunk(Math.Clamp(_settings.BatchSize, 1, 64)))
             {
                 var vectors = await embeddings.GetEmbeddingsAsync(
                     chunk.Select(item => item.Название).ToList(), cancellationToken);
