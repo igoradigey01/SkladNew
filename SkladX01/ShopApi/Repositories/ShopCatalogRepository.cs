@@ -1,6 +1,7 @@
 using Dapper;
 using Microsoft.Data.SqlClient;
 using ShopApi.Dtos;
+using ShopApi.Services;
 
 namespace ShopApi.Repositories;
 
@@ -71,11 +72,15 @@ public class ShopCatalogRepository : IShopCatalogRepository
                    k.[Название] AS Категория,
                    g.[Название] AS Группа,
                    COALESCE(e.[Сокращение], e.[Название]) AS ЕдИзм,
+                   t.[SeoОписание] AS SeoОписание,
+                   t.[Наценка] AS Наценка,
+                   COALESCE(t.[Порядок], 0) AS Порядок,
                    CAST(CASE WHEN n.[Фото] IS NULL THEN 0 ELSE 1 END AS bit) AS ЕстьФото
             FROM dbo.[Номенклатура] n
             LEFT JOIN dbo.[КатегорияНоменклатуры] k ON k.[Id] = n.[КатегорияId]
             LEFT JOIN dbo.[ГруппаНоменклатуры] g ON g.[Id] = n.[ГруппаId]
             LEFT JOIN dbo.[ЕдИзмерения] e ON e.[Id] = n.[БазоваяЕдИзмId]
+            LEFT JOIN dbo.[ТоварВитрины] t ON t.[НоменклатураId] = n.[Id]
             WHERE n.[Активен] = 1
               AND n.[ПоказыватьВМагазине] = 1
               AND (@categoryId IS NULL OR n.[КатегорияId] = @categoryId)
@@ -83,7 +88,7 @@ public class ShopCatalogRepository : IShopCatalogRepository
               AND (@q IS NULL
                    OR n.[Название] LIKE @like
                    OR n.[Артикул] LIKE @like)
-            ORDER BY n.[Название]
+            ORDER BY COALESCE(t.[Порядок], 0), n.[Название]
             """;
 
         var text = string.IsNullOrWhiteSpace(q) ? null : q.Trim();
@@ -121,11 +126,15 @@ public class ShopCatalogRepository : IShopCatalogRepository
                    k.[Название] AS Категория,
                    g.[Название] AS Группа,
                    COALESCE(e.[Сокращение], e.[Название]) AS ЕдИзм,
+                   t.[SeoОписание] AS SeoОписание,
+                   t.[Наценка] AS Наценка,
+                   COALESCE(t.[Порядок], 0) AS Порядок,
                    CAST(CASE WHEN n.[Фото] IS NULL THEN 0 ELSE 1 END AS bit) AS ЕстьФото
             FROM dbo.[Номенклатура] n
             LEFT JOIN dbo.[КатегорияНоменклатуры] k ON k.[Id] = n.[КатегорияId]
             LEFT JOIN dbo.[ГруппаНоменклатуры] g ON g.[Id] = n.[ГруппаId]
             LEFT JOIN dbo.[ЕдИзмерения] e ON e.[Id] = n.[БазоваяЕдИзмId]
+            LEFT JOIN dbo.[ТоварВитрины] t ON t.[НоменклатураId] = n.[Id]
             WHERE n.[Id] = @id
               AND n.[Активен] = 1
               AND n.[ПоказыватьВМагазине] = 1
@@ -142,6 +151,62 @@ public class ShopCatalogRepository : IShopCatalogRepository
 
         item.ФотоУрл = PhotoUrl(item);
         return item;
+    }
+
+    public async Task<IReadOnlyList<ФотоСсылкаDto>> GetPhotosAsync(
+        int nomenclatureId,
+        CancellationToken cancellationToken = default)
+    {
+        const string photosSql = """
+            SELECT [Id] AS Id,
+                   [Порядок] AS Порядок
+            FROM dbo.[ФотоВитрины]
+            WHERE [НоменклатураId] = @id
+            ORDER BY [Порядок], [Id]
+            """;
+
+        const string primarySql = """
+            SELECT CAST(CASE WHEN [Фото] IS NULL THEN 0 ELSE 1 END AS bit)
+            FROM dbo.[Номенклатура]
+            WHERE [Id] = @id
+              AND [Активен] = 1
+              AND [ПоказыватьВМагазине] = 1
+            """;
+
+        await using var connection = new SqlConnection(_connectionString);
+
+        var photos = (await connection.QueryAsync<ФотоВитриныМетаDto>(
+            new CommandDefinition(
+                photosSql,
+                new { id = nomenclatureId },
+                cancellationToken: cancellationToken))).ToList();
+
+        var hasPrimary = await connection.QuerySingleOrDefaultAsync<bool?>(
+            new CommandDefinition(
+                primarySql,
+                new { id = nomenclatureId },
+                cancellationToken: cancellationToken));
+
+        return ShopPhotoLinks.Build(nomenclatureId, photos, hasPrimary ?? false);
+    }
+
+    public async Task<byte[]?> GetWebshopPhotoAsync(
+        int photoId,
+        CancellationToken cancellationToken = default)
+    {
+        const string sql = """
+            SELECT [Данные]
+            FROM dbo.[ФотоВитрины]
+            WHERE [Id] = @photoId
+            """;
+
+        await using var connection = new SqlConnection(_connectionString);
+
+        return await connection.QuerySingleOrDefaultAsync<byte[]>(
+            new CommandDefinition(
+                sql,
+                new { photoId },
+                cancellationToken: cancellationToken));
     }
 
     public async Task<byte[]?> GetPhotoAsync(
