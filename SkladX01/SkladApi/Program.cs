@@ -104,6 +104,7 @@ builder.Services.AddScoped<IMultimodalRecognitionService, MultimodalRecognitionS
 builder.Services.AddSignalR();
 builder.Services.AddSingleton<ParsingJobQueue>();
 builder.Services.AddHostedService<ParsingQueueWorker>();
+builder.Services.AddHostedService<EmbeddingBackfillService>();
 
 builder.Services.AddScoped<IAuditLogRepository, AuditLogRepository>();
 builder.Services.AddScoped<IEmployeeContext, EmployeeContext>();
@@ -113,6 +114,8 @@ builder.Services.Configure<OllamaSettings>(
     builder.Configuration.GetSection(OllamaSettings.SectionName));
 
 builder.Services.AddHttpClient<OllamaEmbeddingService>();
+builder.Services.AddTransient<IEmbeddingService>(
+    services => services.GetRequiredService<OllamaEmbeddingService>());
 
 builder.Services.AddHttpClient("ollama", (services, client) =>
 {
