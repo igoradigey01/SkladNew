@@ -167,10 +167,11 @@ public class НоменклатураRepository : IНоменклатураRepos
             ORDER BY [Название]
             """;
 
-        const string categoriesSql = """
-            SELECT [Id] AS Id, [Название] AS Название
-            FROM dbo.[КатегорияНоменклатуры]
-            ORDER BY [Название]
+        const string typesSql = """
+            SELECT [Id] AS Id, [Название] AS Название, [Описание] AS Описание
+            FROM dbo.[ТипНоменклатуры]
+            WHERE [Активен] = 1
+            ORDER BY [Id]
             """;
 
         const string unitsSql = """
@@ -185,9 +186,93 @@ public class НоменклатураRepository : IНоменклатураRepos
         {
             Группы = (await connection.QueryAsync<СправочникDto>(groupsSql)).ToList(),
             Виды = (await connection.QueryAsync<СправочникDto>(kindsSql)).ToList(),
-            Категории = (await connection.QueryAsync<СправочникDto>(categoriesSql)).ToList(),
+            Типы = (await connection.QueryAsync<ТипНоменклатурыDto>(typesSql)).ToList(),
             Единицы = (await connection.QueryAsync<СправочникDto>(unitsSql)).ToList(),
         };
+    }
+
+    public async Task<IReadOnlyList<НоменклатураАдминDto>> SearchAdminAsync(
+        string? q, int? типId, int? группаId, int? видId, int limit)
+    {
+        const string sql = """
+            SELECT TOP (@limit)
+                   n.[Id] AS Id,
+                   n.[Код] AS Код,
+                   n.[Артикул] AS Артикул,
+                   n.[Название] AS Название,
+                   n.[ТипId] AS ТипId,
+                   t.[Название] AS Тип,
+                   n.[ГруппаId] AS ГруппаId,
+                   g.[Название] AS Группа,
+                   n.[ВидНоменклатурыId] AS ВидId,
+                   v.[Название] AS Вид,
+                   n.[ЦенаЗакупочная] AS ЦенаЗакупочная,
+                   n.[ЦенаПродажная] AS ЦенаПродажная,
+                   n.[ДатаСоздания] AS ДатаСоздания
+            FROM dbo.[Номенклатура] n
+            LEFT JOIN dbo.[ТипНоменклатуры] t ON t.[Id] = n.[ТипId]
+            LEFT JOIN dbo.[ГруппаНоменклатуры] g ON g.[Id] = n.[ГруппаId]
+            LEFT JOIN dbo.[ВидНоменклатуры] v ON v.[Id] = n.[ВидНоменклатурыId]
+            WHERE n.[Активен] = 1
+              AND (@типId IS NULL OR n.[ТипId] = @типId)
+              AND (@группаId IS NULL OR n.[ГруппаId] = @группаId)
+              AND (@видId IS NULL OR n.[ВидНоменклатурыId] = @видId)
+              AND (@q IS NULL
+                   OR n.[Название] LIKE @like
+                   OR n.[Артикул] LIKE @like
+                   OR n.[Код] LIKE @like)
+            ORDER BY n.[ДатаСоздания] DESC, n.[Название]
+            """;
+
+        var text = string.IsNullOrWhiteSpace(q) ? null : q.Trim();
+
+        await using var connection = new SqlConnection(_connectionString);
+
+        var rows = await connection.QueryAsync<НоменклатураАдминDto>(
+            sql,
+            new
+            {
+                limit = Math.Clamp(limit, 1, 500),
+                типId,
+                группаId,
+                видId,
+                q = text,
+                like = text is null ? null : $"%{EscapeLike(text)}%",
+            });
+
+        return rows.ToList();
+    }
+
+    public async Task<bool> UpdateAsync(int id, ИзменитьНоменклатуруDto request)
+    {
+        const string sql = """
+            UPDATE dbo.[Номенклатура]
+            SET [Название]          = COALESCE(@название, [Название]),
+                [КраткоеНазвание]   = COALESCE(@краткое, [КраткоеНазвание]),
+                [Артикул]           = COALESCE(@артикул, [Артикул]),
+                [ГруппаId]          = COALESCE(@группаId, [ГруппаId]),
+                [ТипId]             = COALESCE(@типId, [ТипId]),
+                [ВидНоменклатурыId] = COALESCE(@видId, [ВидНоменклатурыId]),
+                [ЦенаЗакупочная]    = COALESCE(@ценаЗакупочная, [ЦенаЗакупочная]),
+                [ЦенаПродажная]     = COALESCE(@ценаПродажная, [ЦенаПродажная]),
+                [ДатаИзменения]     = GETDATE()
+            WHERE [Id] = @id
+            """;
+
+        await using var connection = new SqlConnection(_connectionString);
+
+        return await connection.ExecuteAsync(sql, new
+        {
+            id,
+            название = string.IsNullOrWhiteSpace(request.Название) ? null : request.Название.Trim(),
+            краткое = string.IsNullOrWhiteSpace(request.КраткоеНазвание) ? null : request.КраткоеНазвание.Trim(),
+            артикул = request.Артикул?.Trim(),
+            группаId = request.ГруппаId,
+            типId = request.ТипId,
+            видId = request.ВидНоменклатурыId,
+            ценаЗакупочная = request.ЦенаЗакупочная,
+            ценаПродажная = request.ЦенаПродажная,
+        }) > 0;
     }
 
     public async Task<IReadOnlyList<ХарактеристикаВидаDto>> GetCharacteristicsAsync(int видId)
@@ -247,12 +332,12 @@ public class НоменклатураRepository : IНоменклатураRepos
         const string insertNomenclatureSql = """
             INSERT INTO dbo.[Номенклатура]
                 ([Код], [Артикул], [Название], [КраткоеНазвание],
-                 [ГруппаId], [КатегорияId], [ТипId], [ВидНоменклатурыId],
+                 [ГруппаId], [ТипId], [ВидНоменклатурыId],
                  [БазоваяЕдИзмId], [ЦенаЗакупочная], [ЦенаПродажная], [Активен],
                  [ПоказыватьВМагазине])
             VALUES
                 (@Код, @Артикул, @Название, @КраткоеНазвание,
-                 @ГруппаId, @КатегорияId, @ТипId, @ВидНоменклатурыId,
+                 @ГруппаId, @ТипId, @ВидНоменклатурыId,
                  @БазоваяЕдИзмId, @ЦенаЗакупочная, @ЦенаПродажная, 1,
                  @ПоказыватьВМагазине);
 
@@ -284,7 +369,6 @@ public class НоменклатураRepository : IНоменклатураRepos
                         ? null
                         : request.КраткоеНазвание.Trim(),
                     request.ГруппаId,
-                    request.КатегорияId,
                     request.ТипId,
                     request.ВидНоменклатурыId,
                     request.БазоваяЕдИзмId,

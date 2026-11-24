@@ -108,7 +108,7 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_Номенклату�
     CREATE NONCLUSTERED INDEX IX_Номенклатура_БазоваяЕдИзмId ON dbo.Номенклатура (БазоваяЕдИзмId);
 GO
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_Номенклатура_Группа' AND object_id = OBJECT_ID(N'dbo.Номенклатура'))
-    CREATE NONCLUSTERED INDEX IX_Номенклатура_Группа ON dbo.Номенклатура (ГруппаId, КатегорияId);
+    CREATE NONCLUSTERED INDEX IX_Номенклатура_Группа ON dbo.Номенклатура (ГруппаId);
 GO
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_Номенклатура_Активен' AND object_id = OBJECT_ID(N'dbo.Номенклатура'))
     CREATE NONCLUSTERED INDEX IX_Номенклатура_Активен ON dbo.Номенклатура (Активен);
