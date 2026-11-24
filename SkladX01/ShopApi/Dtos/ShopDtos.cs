@@ -12,9 +12,7 @@ public class ТоварВитриныDto
     /// <summary>Розничная цена (Номенклатура.ЦенаПродажная).</summary>
     public decimal? Цена { get; set; }
 
-    public int? КатегорияId { get; set; }
     public int? ГруппаId { get; set; }
-    public string? Категория { get; set; }
     public string? Группа { get; set; }
     public string? ЕдИзм { get; set; }
 
@@ -58,16 +56,8 @@ public class ГруппаВитриныDto
     public List<ГруппаВитриныDto> Дети { get; set; } = [];
 }
 
-/// <summary>Плоская категория номенклатуры.</summary>
-public class КатегорияВитриныDto
-{
-    public int Id { get; set; }
-    public string Название { get; set; } = null!;
-}
-
-/// <summary>Каталог витрины: дерево групп + категории.</summary>
+/// <summary>Каталог витрины: дерево групп номенклатуры.</summary>
 public class КаталогВитриныDto
 {
     public IReadOnlyList<ГруппаВитриныDto> Группы { get; set; } = [];
-    public IReadOnlyList<КатегорияВитриныDto> Категории { get; set; } = [];
 }

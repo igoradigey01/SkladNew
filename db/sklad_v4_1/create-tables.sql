@@ -103,7 +103,7 @@ IF OBJECT_ID(N'dbo.Номенклатура',             N'U') IS NOT NULL DROP
 IF OBJECT_ID(N'dbo.СписокЗначений',           N'U') IS NOT NULL DROP TABLE dbo.СписокЗначений;
 IF OBJECT_ID(N'dbo.Характеристика',          N'U') IS NOT NULL DROP TABLE dbo.Характеристика;
 IF OBJECT_ID(N'dbo.ТипЗначения',              N'U') IS NOT NULL DROP TABLE dbo.ТипЗначения;
-IF OBJECT_ID(N'dbo.КатегорияНоменклатуры',  N'U') IS NOT NULL DROP TABLE dbo.КатегорияНоменклатуры;
+IF OBJECT_ID(N'dbo.ТипНоменклатуры',        N'U') IS NOT NULL DROP TABLE dbo.ТипНоменклатуры;
 IF OBJECT_ID(N'dbo.ГруппаНоменклатуры',      N'U') IS NOT NULL DROP TABLE dbo.ГруппаНоменклатуры;
 IF OBJECT_ID(N'dbo.ВидНоменклатуры',         N'U') IS NOT NULL DROP TABLE dbo.ВидНоменклатуры;
 IF OBJECT_ID(N'dbo.ЕдИзмерения',              N'U') IS NOT NULL DROP TABLE dbo.ЕдИзмерения;
@@ -185,16 +185,19 @@ CREATE TABLE dbo.ГруппаНоменклатуры
 GO
 
 /* ---------------------------------------------------------------------------
-   КатегорияНоменклатуры — Товар / Материал / Услуга и т.п.
-   Категория отвечает на вопрос «что это», ВидНоменклатуры — «из чего это».
+   ТипНоменклатуры — Товар / Услуга / Работа / Набор (комплект) / Тара.
+   Заменяет прежнюю Категорию (она дублировала тип). Описание — справка.
    ------------------------------------------------------------------------- */
-CREATE TABLE dbo.КатегорияНоменклатуры
+CREATE TABLE dbo.ТипНоменклатуры
 (
-    Id       int IDENTITY(1, 1) NOT NULL,
-    Название nvarchar(100) NOT NULL,
+    Id           int IDENTITY(1, 1) NOT NULL,
+    Название     nvarchar(50) NOT NULL,
+    Описание     nvarchar(500) NULL,
+    Активен      bit NOT NULL CONSTRAINT DF_ТипНоменклатуры_Активен DEFAULT (1),
+    ДатаСоздания datetime NOT NULL CONSTRAINT DF_ТипНоменклатуры_ДатаСоздания DEFAULT (GETDATE()),
 
-    CONSTRAINT PK_КатегорияНоменклатуры PRIMARY KEY CLUSTERED (Id),
-    CONSTRAINT UQ_КатегорияНоменклатуры_Название UNIQUE (Название)
+    CONSTRAINT PK_ТипНоменклатуры PRIMARY KEY CLUSTERED (Id),
+    CONSTRAINT UQ_ТипНоменклатуры_Название UNIQUE (Название)
 );
 GO
 
@@ -325,8 +328,7 @@ CREATE TABLE dbo.Номенклатура
 
     -- Классификация
     ГруппаId           int NULL,
-    КатегорияId        int NULL,
-    ТипId              int NOT NULL,             -- 1 = Товар, 2 = Услуга, 3 = Материал
+    ТипId              int NOT NULL,             -- FK на ТипНоменклатуры (Товар/Услуга/Работа/Набор/Тара)
     ВидНоменклатурыId  int NULL,
 
     -- Единицы измерения
@@ -359,9 +361,8 @@ CREATE TABLE dbo.Номенклатура
         REFERENCES dbo.ВидНоменклатуры (Id) ON UPDATE CASCADE ON DELETE NO ACTION,
     CONSTRAINT FK_Номенклатура_Группа FOREIGN KEY (ГруппаId)
         REFERENCES dbo.ГруппаНоменклатуры (Id) ON UPDATE CASCADE ON DELETE NO ACTION,
-    CONSTRAINT FK_Номенклатура_Категория FOREIGN KEY (КатегорияId)
-        REFERENCES dbo.КатегорияНоменклатуры (Id) ON UPDATE CASCADE ON DELETE NO ACTION,
-    CONSTRAINT CK_Номенклатура_Тип CHECK (ТипId IN (1, 2, 3)),
+    CONSTRAINT FK_Номенклатура_ТипНоменклатуры FOREIGN KEY (ТипId)
+        REFERENCES dbo.ТипНоменклатуры (Id) ON UPDATE CASCADE ON DELETE NO ACTION,
     CONSTRAINT CK_Номенклатура_ЦенаЗакупочная CHECK (ЦенаЗакупочная IS NULL OR ЦенаЗакупочная >= 0),
     CONSTRAINT CK_Номенклатура_ЦенаПродажная CHECK (ЦенаПродажная IS NULL OR ЦенаПродажная >= 0),
     CONSTRAINT CK_Номенклатура_ЦенаОптовая CHECK (ЦенаОптовая IS NULL OR ЦенаОптовая >= 0),

@@ -18,11 +18,18 @@ public class СправочникDto
     public string Название { get; set; } = null!;
 }
 
+public class ТипНоменклатурыDto
+{
+    public int Id { get; set; }
+    public string Название { get; set; } = null!;
+    public string? Описание { get; set; }
+}
+
 public class НоменклатураReferencesDto
 {
     public IReadOnlyList<СправочникDto> Группы { get; set; } = [];
     public IReadOnlyList<СправочникDto> Виды { get; set; } = [];
-    public IReadOnlyList<СправочникDto> Категории { get; set; } = [];
+    public IReadOnlyList<ТипНоменклатурыDto> Типы { get; set; } = [];
     public IReadOnlyList<СправочникDto> Единицы { get; set; } = [];
 }
 
@@ -51,7 +58,6 @@ public class СоздатьНоменклатуруRequest
     public string Название { get; set; } = null!;
     public string? КраткоеНазвание { get; set; }
     public int? ГруппаId { get; set; }
-    public int? КатегорияId { get; set; }
     public int ТипId { get; set; } = 1;
     public int? ВидНоменклатурыId { get; set; }
     public int БазоваяЕдИзмId { get; set; }
@@ -65,4 +71,17 @@ public class СоздатьНоменклатуруRequest
     public bool? ПоказыватьВМагазине { get; set; }
 
     public List<ЗначениеХарактеристикиRequest> Характеристики { get; set; } = [];
+}
+
+/// <summary>Частичное изменение полей номенклатуры (PATCH). null — не менять.</summary>
+public class ИзменитьНоменклатуруDto
+{
+    public string? Название { get; set; }
+    public string? КраткоеНазвание { get; set; }
+    public string? Артикул { get; set; }
+    public int? ГруппаId { get; set; }
+    public int? ТипId { get; set; }
+    public int? ВидНоменклатурыId { get; set; }
+    public decimal? ЦенаЗакупочная { get; set; }
+    public decimal? ЦенаПродажная { get; set; }
 }
