@@ -11,7 +11,6 @@ public interface IShopCatalogRepository
     Task<КаталогВитриныDto> GetCatalogAsync(CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<ТоварВитриныDto>> GetProductsAsync(
-        int? categoryId,
         int? groupId,
         string? q,
         int limit,

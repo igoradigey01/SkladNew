@@ -30,30 +30,18 @@ public class ShopCatalogRepository : IShopCatalogRepository
             ORDER BY [Название]
             """;
 
-        const string categoriesSql = """
-            SELECT [Id] AS Id,
-                   [Название] AS Название
-            FROM dbo.[КатегорияНоменклатуры]
-            ORDER BY [Название]
-            """;
-
         await using var connection = new SqlConnection(_connectionString);
 
         var groups = (await connection.QueryAsync<ГруппаВитриныDto>(
             new CommandDefinition(groupsSql, cancellationToken: cancellationToken))).ToList();
 
-        var categories = (await connection.QueryAsync<КатегорияВитриныDto>(
-            new CommandDefinition(categoriesSql, cancellationToken: cancellationToken))).ToList();
-
         return new КаталогВитриныDto
         {
             Группы = BuildTree(groups),
-            Категории = categories,
         };
     }
 
     public async Task<IReadOnlyList<ТоварВитриныDto>> GetProductsAsync(
-        int? categoryId,
         int? groupId,
         string? q,
         int limit,
@@ -67,9 +55,7 @@ public class ShopCatalogRepository : IShopCatalogRepository
                    n.[Артикул] AS Артикул,
                    n.[Описание] AS Описание,
                    n.[ЦенаПродажная] AS Цена,
-                   n.[КатегорияId] AS КатегорияId,
                    n.[ГруппаId] AS ГруппаId,
-                   k.[Название] AS Категория,
                    g.[Название] AS Группа,
                    COALESCE(e.[Сокращение], e.[Название]) AS ЕдИзм,
                    t.[SeoОписание] AS SeoОписание,
@@ -77,13 +63,11 @@ public class ShopCatalogRepository : IShopCatalogRepository
                    COALESCE(t.[Порядок], 0) AS Порядок,
                    CAST(CASE WHEN n.[Фото] IS NULL THEN 0 ELSE 1 END AS bit) AS ЕстьФото
             FROM dbo.[Номенклатура] n
-            LEFT JOIN dbo.[КатегорияНоменклатуры] k ON k.[Id] = n.[КатегорияId]
             LEFT JOIN dbo.[ГруппаНоменклатуры] g ON g.[Id] = n.[ГруппаId]
             LEFT JOIN dbo.[ЕдИзмерения] e ON e.[Id] = n.[БазоваяЕдИзмId]
             LEFT JOIN dbo.[ТоварВитрины] t ON t.[НоменклатураId] = n.[Id]
             WHERE n.[Активен] = 1
               AND n.[ПоказыватьВМагазине] = 1
-              AND (@categoryId IS NULL OR n.[КатегорияId] = @categoryId)
               AND (@groupId IS NULL OR n.[ГруппаId] = @groupId)
               AND (@q IS NULL
                    OR n.[Название] LIKE @like
@@ -100,7 +84,6 @@ public class ShopCatalogRepository : IShopCatalogRepository
                 new
                 {
                     limit = Math.Clamp(limit, 1, 200),
-                    categoryId,
                     groupId,
                     q = text,
                     like = text is null ? null : $"%{EscapeLike(text)}%",
@@ -121,9 +104,7 @@ public class ShopCatalogRepository : IShopCatalogRepository
                    n.[Артикул] AS Артикул,
                    n.[Описание] AS Описание,
                    n.[ЦенаПродажная] AS Цена,
-                   n.[КатегорияId] AS КатегорияId,
                    n.[ГруппаId] AS ГруппаId,
-                   k.[Название] AS Категория,
                    g.[Название] AS Группа,
                    COALESCE(e.[Сокращение], e.[Название]) AS ЕдИзм,
                    t.[SeoОписание] AS SeoОписание,
@@ -131,7 +112,6 @@ public class ShopCatalogRepository : IShopCatalogRepository
                    COALESCE(t.[Порядок], 0) AS Порядок,
                    CAST(CASE WHEN n.[Фото] IS NULL THEN 0 ELSE 1 END AS bit) AS ЕстьФото
             FROM dbo.[Номенклатура] n
-            LEFT JOIN dbo.[КатегорияНоменклатуры] k ON k.[Id] = n.[КатегорияId]
             LEFT JOIN dbo.[ГруппаНоменклатуры] g ON g.[Id] = n.[ГруппаId]
             LEFT JOIN dbo.[ЕдИзмерения] e ON e.[Id] = n.[БазоваяЕдИзмId]
             LEFT JOIN dbo.[ТоварВитрины] t ON t.[НоменклатураId] = n.[Id]

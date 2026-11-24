@@ -242,6 +242,68 @@ public class NomenclatureController : ControllerBase
         return Ok(await _номенклатура.GetReferencesAsync());
     }
 
+    /// <summary>Карточка товара для админки: фильтры по типу/группе/виду + поиск.</summary>
+    [HttpGet("admin")]
+    public async Task<ActionResult<IReadOnlyList<НоменклатураАдминDto>>> Admin(
+        [FromQuery] string? q,
+        [FromQuery] int? типId,
+        [FromQuery] int? группаId,
+        [FromQuery] int? видId,
+        [FromQuery] int limit = 100)
+    {
+        var rows = await _номенклатура.SearchAdminAsync(q, типId, группаId, видId, limit);
+
+        return Ok(rows);
+    }
+
+    /// <summary>Частичное изменение полей номенклатуры (PATCH).</summary>
+    [HttpPatch("{id:int}")]
+    public async Task<IActionResult> Update(
+        int id,
+        [FromBody] ИзменитьНоменклатуруDto? request,
+        CancellationToken cancellationToken)
+    {
+        if (request is null)
+        {
+            return BadRequest(new { error = "Тело запроса пусто." });
+        }
+
+        if (request.Название is { Length: > МаксимальнаяДлинаНазвания })
+        {
+            return BadRequest(
+                new { error = $"Название длиннее {МаксимальнаяДлинаНазвания} символов." });
+        }
+
+        if (request.ЦенаЗакупочная is < 0 || request.ЦенаПродажная is < 0)
+        {
+            return BadRequest(new { error = "Цены не могут быть отрицательными." });
+        }
+
+        var updated = await _номенклатура.UpdateAsync(id, request);
+
+        if (!updated)
+        {
+            return NotFound();
+        }
+
+        // Если меняли название — пересчитаем вектор (как при создании).
+        if (!string.IsNullOrWhiteSpace(request.Название))
+        {
+            try
+            {
+                using var embeddingTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                var vector = await _embeddings.GetEmbeddingAsync(request.Название.Trim(), embeddingTimeout.Token);
+                await _номенклатура.UpdateVectorAsync(id, VectorMath.ToBytes(vector));
+            }
+            catch (Exception exception)
+            {
+                _logger.LogWarning(exception, "Вектор после изменения позиции {Id} не пересчитан", id);
+            }
+        }
+
+        return NoContent();
+    }
+
     /// <summary>Характеристики вида номенклатуры (для динамической секции формы).</summary>
     [HttpGet("kinds/{видId:int}/characteristics")]
     public async Task<ActionResult<IReadOnlyList<ХарактеристикаВидаDto>>> Characteristics(
@@ -298,9 +360,9 @@ public class NomenclatureController : ControllerBase
             ошибки.Add("Базовая единица измерения обязательна.");
         }
 
-        if (request.ТипId is < 1 or > 3)
+        if (request.ТипId < 1)
         {
-            ошибки.Add("ТипId должен быть 1 (товар), 2 (услуга) или 3 (материал).");
+            ошибки.Add("Тип номенклатуры обязателен.");
         }
 
         if (request.ЦенаЗакупочная is < 0 || request.ЦенаПродажная is < 0)
@@ -386,7 +448,7 @@ public class NomenclatureController : ControllerBase
                 error = "Связанный справочник не найден.",
                 details = new[]
                 {
-                    "Проверьте единицу измерения, группу, категорию и вид номенклатуры.",
+                    "Проверьте единицу измерения, тип, группу и вид номенклатуры.",
                 },
             });
         }

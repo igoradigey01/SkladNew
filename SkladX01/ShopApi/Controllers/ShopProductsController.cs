@@ -19,14 +19,13 @@ public class ShopProductsController : ControllerBase
     /// <summary>Позиции витрины (ПоказыватьВМагазине = 1) с ценой и фото.</summary>
     [HttpGet]
     public async Task<ActionResult<IReadOnlyList<ТоварВитриныDto>>> Get(
-        [FromQuery] int? categoryId,
         [FromQuery] int? groupId,
         [FromQuery] string? q,
         [FromQuery] int limit = 50,
         CancellationToken cancellationToken = default)
     {
         var items = await _catalog.GetProductsAsync(
-            categoryId, groupId, q, limit, cancellationToken);
+            groupId, q, limit, cancellationToken);
 
         return Ok(items);
     }

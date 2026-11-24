@@ -32,6 +32,7 @@ builder.Services.AddScoped<IMеткаРасчетRepository, МеткаРасч�
 builder.Services.AddScoped<IОтпущенныйТоварRepository, ОтпущенныйТоварRepository>();
 builder.Services.AddScoped<IПринятыеДеньгиRepository, ПринятыеДеньгиRepository>();
 builder.Services.AddScoped<IНоменклатураRepository, НоменклатураRepository>();
+builder.Services.AddScoped<IСправочникиRepository, СправочникиRepository>();
 builder.Services.AddScoped<IПоставщикRepository, ПоставщикRepository>();
 builder.Services.AddScoped<IСделкаПоставщикаRepository, СделкаПоставщикаRepository>();
 builder.Services.AddScoped<IПолученныйТоварRepository, ПолученныйТоварRepository>();

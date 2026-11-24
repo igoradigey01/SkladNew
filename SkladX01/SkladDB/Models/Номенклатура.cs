@@ -9,7 +9,6 @@ public class Номенклатура : AuditableEntity
     public string Название { get; set; } = null!;
     public string? КраткоеНазвание { get; set; }
     public int? ГруппаId { get; set; }
-    public int? КатегорияId { get; set; }
     public int ТипId { get; set; }
     public int? ВидНоменклатурыId { get; set; }
     public int БазоваяЕдИзмId { get; set; }

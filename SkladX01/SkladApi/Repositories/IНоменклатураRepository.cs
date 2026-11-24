@@ -29,6 +29,15 @@ public interface IНоменклатураRepository
     /// <summary>Характеристики вида номенклатуры со списками допустимых значений.</summary>
     Task<IReadOnlyList<ХарактеристикаВидаDto>> GetCharacteristicsAsync(int видId);
 
+    /// <summary>Строки «Карточки товара» для админки с фильтрами.</summary>
+    Task<IReadOnlyList<НоменклатураАдминDto>> SearchAdminAsync(
+        string? q, int? типId, int? группаId, int? видId, int limit) =>
+        Task.FromResult<IReadOnlyList<НоменклатураАдминDto>>([]);
+
+    /// <summary>Частичное обновление полей номенклатуры (PATCH).</summary>
+    Task<bool> UpdateAsync(int id, ИзменитьНоменклатуруDto request) =>
+        Task.FromResult(false);
+
     /// <summary>Создаёт позицию и значения характеристик в одной транзакции.</summary>
     Task<int> CreateAsync(СоздатьНоменклатуруRequest request);
 }
