@@ -31,7 +31,8 @@ public interface IНоменклатураRepository
 
     /// <summary>Строки «Карточки товара» для админки с фильтрами.</summary>
     Task<IReadOnlyList<НоменклатураАдминDto>> SearchAdminAsync(
-        string? q, int? типId, int? группаId, int? видId, int limit) =>
+        string? q, int? типId, int? группаId, int? видId,
+        DateTime? датаС, DateTime? датаПо, int limit) =>
         Task.FromResult<IReadOnlyList<НоменклатураАдминDto>>([]);
 
     /// <summary>Частичное обновление полей номенклатуры (PATCH).</summary>
