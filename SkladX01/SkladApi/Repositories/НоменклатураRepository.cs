@@ -193,7 +193,7 @@ public class НоменклатураRepository : IНоменклатураRepos
     }
 
     public async Task<IReadOnlyList<НоменклатураАдминDto>> SearchAdminAsync(
-        string? q, int? типId, int? группаId, int? видId,
+        string? q, int? типId, int? группаId, int? видId, int? единицаId,
         DateTime? датаС, DateTime? датаПо, int limit)
     {
         const string sql = """
@@ -208,6 +208,8 @@ public class НоменклатураRepository : IНоменклатураRepos
                    g.[Название] AS Группа,
                    n.[ВидНоменклатурыId] AS ВидId,
                    v.[Название] AS Вид,
+                   n.[БазоваяЕдИзмId] AS БазоваяЕдИзмId,
+                   e.[Название] AS ЕдИзм,
                    n.[ЦенаЗакупочная] AS ЦенаЗакупочная,
                    n.[ЦенаПродажная] AS ЦенаПродажная,
                    n.[ДатаСоздания] AS ДатаСоздания
@@ -215,10 +217,12 @@ public class НоменклатураRepository : IНоменклатураRepos
             LEFT JOIN dbo.[ТипНоменклатуры] t ON t.[Id] = n.[ТипId]
             LEFT JOIN dbo.[ГруппаНоменклатуры] g ON g.[Id] = n.[ГруппаId]
             LEFT JOIN dbo.[ВидНоменклатуры] v ON v.[Id] = n.[ВидНоменклатурыId]
+            LEFT JOIN dbo.[ЕдИзмерения] e ON e.[Id] = n.[БазоваяЕдИзмId]
             WHERE n.[Активен] = 1
               AND (@типId IS NULL OR n.[ТипId] = @типId)
               AND (@группаId IS NULL OR n.[ГруппаId] = @группаId)
               AND (@видId IS NULL OR n.[ВидНоменклатурыId] = @видId)
+              AND (@единицаId IS NULL OR n.[БазоваяЕдИзмId] = @единицаId)
               AND (@q IS NULL
                    OR n.[Название] LIKE @like
                    OR n.[Артикул] LIKE @like
@@ -240,6 +244,7 @@ public class НоменклатураRepository : IНоменклатураRepos
                 типId,
                 группаId,
                 видId,
+                единицаId,
                 q = text,
                 like = text is null ? null : $"%{EscapeLike(text)}%",
                 датаС,

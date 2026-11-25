@@ -249,12 +249,13 @@ public class NomenclatureController : ControllerBase
         [FromQuery] int? типId,
         [FromQuery] int? группаId,
         [FromQuery] int? видId,
+        [FromQuery] int? единицаId,
         [FromQuery] DateTime? датаС,
         [FromQuery] DateTime? датаПо,
         [FromQuery] int limit = 100)
     {
         var rows = await _номенклатура.SearchAdminAsync(
-            q, типId, группаId, видId, датаС, датаПо, limit);
+            q, типId, группаId, видId, единицаId, датаС, датаПо, limit);
 
         return Ok(rows);
     }
