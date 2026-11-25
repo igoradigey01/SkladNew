@@ -192,7 +192,8 @@ public class НоменклатураRepository : IНоменклатураRepos
     }
 
     public async Task<IReadOnlyList<НоменклатураАдминDto>> SearchAdminAsync(
-        string? q, int? типId, int? группаId, int? видId, int limit)
+        string? q, int? типId, int? группаId, int? видId,
+        DateTime? датаС, DateTime? датаПо, int limit)
     {
         const string sql = """
             SELECT TOP (@limit)
@@ -221,6 +222,8 @@ public class НоменклатураRepository : IНоменклатураRepos
                    OR n.[Название] LIKE @like
                    OR n.[Артикул] LIKE @like
                    OR n.[Код] LIKE @like)
+              AND (@датаС IS NULL OR n.[ДатаСоздания] >= @датаС)
+              AND (@датаПо IS NULL OR n.[ДатаСоздания] < DATEADD(day, 1, @датаПо))
             ORDER BY n.[ДатаСоздания] DESC, n.[Название]
             """;
 
@@ -238,6 +241,8 @@ public class НоменклатураRepository : IНоменклатураRepos
                 видId,
                 q = text,
                 like = text is null ? null : $"%{EscapeLike(text)}%",
+                датаС,
+                датаПо,
             });
 
         return rows.ToList();
@@ -255,6 +260,7 @@ public class НоменклатураRepository : IНоменклатураRepos
                 [ВидНоменклатурыId] = COALESCE(@видId, [ВидНоменклатурыId]),
                 [ЦенаЗакупочная]    = COALESCE(@ценаЗакупочная, [ЦенаЗакупочная]),
                 [ЦенаПродажная]     = COALESCE(@ценаПродажная, [ЦенаПродажная]),
+                [Активен]           = COALESCE(@активен, [Активен]),
                 [ДатаИзменения]     = GETDATE()
             WHERE [Id] = @id
             """;
@@ -272,6 +278,7 @@ public class НоменклатураRepository : IНоменклатураRepos
             видId = request.ВидНоменклатурыId,
             ценаЗакупочная = request.ЦенаЗакупочная,
             ценаПродажная = request.ЦенаПродажная,
+            активен = request.Активен,
         }) > 0;
     }
 

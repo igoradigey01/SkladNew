@@ -84,4 +84,5 @@ public class ИзменитьНоменклатуруDto
     public int? ВидНоменклатурыId { get; set; }
     public decimal? ЦенаЗакупочная { get; set; }
     public decimal? ЦенаПродажная { get; set; }
+    public bool? Активен { get; set; }
 }
