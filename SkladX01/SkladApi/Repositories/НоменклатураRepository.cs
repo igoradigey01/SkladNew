@@ -157,6 +157,7 @@ public class НоменклатураRepository : IНоменклатураRepos
         const string groupsSql = """
             SELECT [Id] AS Id, [Название] AS Название
             FROM dbo.[ГруппаНоменклатуры]
+            WHERE [Активен] = 1
             ORDER BY [Название]
             """;
 

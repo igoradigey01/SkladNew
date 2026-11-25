@@ -27,6 +27,7 @@ public class ShopCatalogRepository : IShopCatalogRepository
                    [Название] AS Название,
                    [РодительId] AS РодительId
             FROM dbo.[ГруппаНоменклатуры]
+            WHERE [Активен] = 1
             ORDER BY [Название]
             """;
 

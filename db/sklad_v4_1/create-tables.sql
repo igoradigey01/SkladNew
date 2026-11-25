@@ -174,6 +174,7 @@ CREATE TABLE dbo.ГруппаНоменклатуры
     Id         int IDENTITY(1, 1) NOT NULL,
     Название   nvarchar(100) NOT NULL,
     РодительId int NULL,
+    Активен    bit NOT NULL CONSTRAINT DF_ГруппаНоменклатуры_Активен DEFAULT (1),
 
     CONSTRAINT PK_ГруппаНоменклатуры PRIMARY KEY CLUSTERED (Id),
     -- NO ACTION обязателен: ссылка на саму себя + CASCADE даёт
