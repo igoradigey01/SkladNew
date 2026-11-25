@@ -78,6 +78,7 @@ public class СправочникиRepository : IСправочникиRepositor
         const string sql = """
             SELECT [Id] AS Id, [Название] AS Название
             FROM dbo.[ГруппаНоменклатуры]
+            WHERE [Активен] = 1
             ORDER BY [Название]
             """;
 
