@@ -34,6 +34,8 @@ public class НоменклатураАдминDto
     public string? Группа { get; set; }
     public int? ВидId { get; set; }
     public string? Вид { get; set; }
+    public int? БазоваяЕдИзмId { get; set; }
+    public string? ЕдИзм { get; set; }
     public decimal? ЦенаЗакупочная { get; set; }
     public decimal? ЦенаПродажная { get; set; }
     public DateTime ДатаСоздания { get; set; }
