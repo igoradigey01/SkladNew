@@ -216,18 +216,21 @@ public class InvoiceCreateEndpointTests
         public DateTime? LastDate { get; private set; }
         public string? LastComment { get; private set; }
         public IReadOnlyList<СоздатьСтрокуНакладнойDto>? LastRows { get; private set; }
+        public bool? LastВозврат { get; private set; }
 
         public Task<СозданиеНакладнойРезультат> CreateAsync(
             Guid dealId,
             DateTime? date,
             string? comment,
             IReadOnlyList<СоздатьСтрокуНакладнойDto> rows,
+            bool возврат,
             CancellationToken cancellationToken = default)
         {
             LastDealId = dealId;
             LastDate = date;
             LastComment = comment;
             LastRows = rows;
+            LastВозврат = возврат;
 
             return Task.FromResult(result);
         }

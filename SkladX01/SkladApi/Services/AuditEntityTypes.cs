@@ -26,4 +26,5 @@ public static class AuditEntityTypes
 public static class AuditActions
 {
     public const string Update = "Update";
+    public const string Delete = "Delete";
 }

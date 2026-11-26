@@ -10,6 +10,12 @@ public class СоздатьНакладнуюDto
 
     public string? Комментарий { get; set; }
 
+    /// <summary>
+    /// true — накладная возврата: строки пишутся в Расход с Type = 6
+    /// и отрицательными Quantity/Sum.
+    /// </summary>
+    public bool Возврат { get; set; }
+
     public List<СоздатьСтрокуНакладнойDto> Строки { get; set; } = [];
 }
 

@@ -34,6 +34,7 @@ public class ПринятыеДеньгиRepository : IПринятыеДень�
                    m.[Sum] AS Сумма,
                    s.[КодСделки] AS [СделкаId],
                    m.[PaymentMethod] AS СпособОплаты,
+                   m.[OperationType] AS ОперацияТип,
                    m.[НомерДокумента] AS НомерДокумента,
                    m.[Comment] AS Комментарий,
                    CAST(CASE WHEN EXISTS
@@ -66,6 +67,7 @@ public class ПринятыеДеньгиRepository : IПринятыеДень�
                    m.[Sum] AS Сумма,
                    s.[КодСделки] AS [СделкаId],
                    m.[PaymentMethod] AS СпособОплаты,
+                   m.[OperationType] AS ОперацияТип,
                    m.[НомерДокумента] AS НомерДокумента,
                    m.[Comment] AS Комментарий
             FROM dbo.[Деньги] AS m
@@ -89,6 +91,7 @@ public class ПринятыеДеньгиRepository : IПринятыеДень�
         var дата = dto.Дата ?? DateTime.Now;
         var сумма = Math.Round(dto.Сумма, 2, MidpointRounding.AwayFromZero);
         var способ = dto.СпособОплаты ?? 1;
+        var операцияТип = dto.Возврат ? 2 : 1;
         var номер = string.IsNullOrWhiteSpace(dto.НомерДокумента)
             ? null
             : dto.НомерДокумента.Trim();
@@ -128,12 +131,12 @@ public class ПринятыеДеньгиRepository : IПринятыеДень�
                          [CounterpartyType], [КодСделки], [Sum], [PaymentMethod],
                          [НомерДокумента], [Comment])
                     OUTPUT INSERTED.[Id] INTO @Ids
-                    VALUES (NEWID(), @дата, 1, @clientId, 1, @dealId, @сумма,
+                    VALUES (NEWID(), @дата, @операцияТип, @clientId, 1, @dealId, @сумма,
                             @способ, @номер, @комментарий);
 
                     SELECT [Id] FROM @Ids;
                     """,
-                    new { дата, clientId, dealId, сумма, способ, номер, комментарий },
+                    new { дата, clientId, dealId, сумма, способ, номер, комментарий, операцияТип },
                     transaction,
                     cancellationToken: cancellationToken));
 
@@ -150,6 +153,7 @@ public class ПринятыеДеньгиRepository : IПринятыеДень�
                     СпособОплаты = способ,
                     НомерДокумента = номер,
                     Комментарий = комментарий,
+                    ОперацияТип = операцияТип,
                     Изменялась = false,
                 });
         }
