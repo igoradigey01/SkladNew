@@ -109,6 +109,14 @@ public class RecognitionController : ControllerBase
             _logger.LogError(exception, "Модель Whisper недоступна");
             return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = exception.Message });
         }
+        catch (AiFeaturesDisabledException exception)
+        {
+            _logger.LogWarning(exception, "Модели распознавания отключены настройками");
+
+            return StatusCode(
+                StatusCodes.Status503ServiceUnavailable,
+                new { error = exception.Message });
+        }
         catch (RecognitionUnavailableException exception)
         {
             _logger.LogError(exception, "Нет доступной модели распознавания");
@@ -121,7 +129,7 @@ public class RecognitionController : ControllerBase
             _logger.LogError(exception, "Ollama недоступна");
             return StatusCode(
                 StatusCodes.Status502BadGateway,
-                new { error = "Сервис распознавания недоступен. Проверьте Ollama на ks34." });
+                new { error = "Сервис распознавания недоступен. Проверьте настройки локальной модели." });
         }
         catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
         {

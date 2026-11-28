@@ -67,6 +67,26 @@ public class ClientVoiceSearchServiceTests
     }
 
     [Fact]
+    public async Task Searches_by_text_without_network_when_ollama_is_disabled()
+    {
+        var service = new ClientVoiceSearchService(
+            new ThrowingFactory(),
+            new StubClients(Clients),
+            TestOptions.Monitor(new OllamaSettings
+            {
+                Enabled = false,
+                BaseUrl = "http://localhost:11434",
+                Model = "test",
+            }),
+            TestOptions.Monitor(new DeepSeekSettings { ApiKey = string.Empty }),
+            NullLogger<ClientVoiceSearchService>.Instance);
+
+        var candidates = await service.SearchAsync("алишер белоречка", default);
+
+        Assert.Equal(33, candidates[0].Id);
+    }
+
+    [Fact]
     public async Task Uses_cloud_when_local_model_is_down()
     {
         var cloudBody = JsonSerializer.Serialize(new
@@ -95,8 +115,8 @@ public class ClientVoiceSearchServiceTests
         var service = new ClientVoiceSearchService(
             factory,
             new StubClients(Clients),
-            Options.Create(new OllamaSettings { BaseUrl = "http://localhost:11434", Model = "test" }),
-            Options.Create(new DeepSeekSettings { ApiKey = "test-key", Model = "deepseek-flash" }),
+            TestOptions.Monitor(new OllamaSettings { BaseUrl = "http://localhost:11434", Model = "test" }),
+            TestOptions.Monitor(new DeepSeekSettings { ApiKey = "test-key", Model = "deepseek-flash" }),
             NullLogger<ClientVoiceSearchService>.Instance);
 
         var candidates = await service.SearchAsync("найди клиента алишер белоречка", default);
@@ -112,13 +132,13 @@ public class ClientVoiceSearchServiceTests
             : new StubHandler(JsonSerializer.Serialize(new { response = body }));
 
         var factory = new StubFactory(new HttpClient(handler));
-        var settings = Options.Create(new OllamaSettings { BaseUrl = "http://localhost:11434", Model = "test" });
+        var settings = TestOptions.Monitor(new OllamaSettings { BaseUrl = "http://localhost:11434", Model = "test" });
 
         return new ClientVoiceSearchService(
             factory,
             new StubClients(Clients),
             settings,
-            Options.Create(new DeepSeekSettings { ApiKey = string.Empty }),
+            TestOptions.Monitor(new DeepSeekSettings { ApiKey = string.Empty }),
             NullLogger<ClientVoiceSearchService>.Instance);
     }
 
@@ -137,6 +157,13 @@ public class ClientVoiceSearchServiceTests
     private sealed class StubFactory(HttpClient client) : IHttpClientFactory
     {
         public HttpClient CreateClient(string name) => client;
+    }
+
+    /// <summary>Любое создание HTTP-клиента — ошибка: при выключенной Ollama сеть не нужна.</summary>
+    private sealed class ThrowingFactory : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) =>
+            throw new InvalidOperationException($"Сетевое обращение запрещено: {name}");
     }
 
     private sealed class NamedFactory(IReadOnlyDictionary<string, HttpClient> clients) : IHttpClientFactory

@@ -8,13 +8,15 @@ namespace SkladApi.Services;
 public sealed class OllamaEmbeddingService : IEmbeddingService
 {
     private readonly HttpClient _http;
-    private readonly OllamaSettings _settings;
+    private readonly IOptionsMonitor<OllamaSettings> _settings;
 
-    public OllamaEmbeddingService(HttpClient http, IOptions<OllamaSettings> settings)
+    public OllamaEmbeddingService(HttpClient http, IOptionsMonitor<OllamaSettings> settings)
     {
         _http = http;
-        _settings = settings.Value;
+        _settings = settings;
     }
+
+    public bool IsAvailable => true;
 
     public async Task<float[]> GetEmbeddingAsync(string text, CancellationToken cancellationToken = default)
     {
@@ -27,14 +29,16 @@ public sealed class OllamaEmbeddingService : IEmbeddingService
         IReadOnlyList<string> texts,
         CancellationToken cancellationToken = default)
     {
+        var settings = _settings.CurrentValue;
+
         var payload = new
         {
-            model = _settings.EmbeddingModel,
+            model = settings.EmbeddingModel,
             input = texts,
         };
 
         using var response = await _http.PostAsJsonAsync(
-            $"{_settings.BaseUrl.TrimEnd('/')}/api/embed", payload, cancellationToken);
+            $"{settings.BaseUrl.TrimEnd('/')}/api/embed", payload, cancellationToken);
 
         if (!response.IsSuccessStatusCode)
         {

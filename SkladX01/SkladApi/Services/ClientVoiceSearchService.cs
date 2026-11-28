@@ -38,21 +38,21 @@ public sealed class ClientVoiceSearchService : IClientVoiceSearchService
 
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly IКлиентRepository _clients;
-    private readonly OllamaSettings _ollama;
-    private readonly DeepSeekSettings _deepSeek;
+    private readonly IOptionsMonitor<OllamaSettings> _ollama;
+    private readonly IOptionsMonitor<DeepSeekSettings> _deepSeek;
     private readonly ILogger<ClientVoiceSearchService> _logger;
 
     public ClientVoiceSearchService(
         IHttpClientFactory httpClientFactory,
         IКлиентRepository clients,
-        IOptions<OllamaSettings> ollama,
-        IOptions<DeepSeekSettings> deepSeek,
+        IOptionsMonitor<OllamaSettings> ollama,
+        IOptionsMonitor<DeepSeekSettings> deepSeek,
         ILogger<ClientVoiceSearchService> logger)
     {
         _httpClientFactory = httpClientFactory;
         _clients = clients;
-        _ollama = ollama.Value;
-        _deepSeek = deepSeek.Value;
+        _ollama = ollama;
+        _deepSeek = deepSeek;
         _logger = logger;
     }
 
@@ -101,6 +101,14 @@ public sealed class ClientVoiceSearchService : IClientVoiceSearchService
 
     private async Task<ExtractedClientQuery> ExtractAsync(string text, CancellationToken cancellationToken)
     {
+        // Ollama выключена: в сеть не идём — облако (если разрешено) или поиск по тексту.
+        if (!_ollama.CurrentValue.Enabled)
+        {
+            return _deepSeek.CurrentValue.IsConfigured
+                ? await ExtractWithDeepSeekAsync(text, cancellationToken)
+                : new ExtractedClientQuery();
+        }
+
         try
         {
             return await ExtractWithOllamaAsync(text, cancellationToken);
@@ -109,7 +117,7 @@ public sealed class ClientVoiceSearchService : IClientVoiceSearchService
             when (!cancellationToken.IsCancellationRequested
                 && exception is HttpRequestException or TaskCanceledException)
         {
-            if (!_deepSeek.IsConfigured)
+            if (!_deepSeek.CurrentValue.IsConfigured)
             {
                 throw;
             }
@@ -125,11 +133,12 @@ public sealed class ClientVoiceSearchService : IClientVoiceSearchService
         string text,
         CancellationToken cancellationToken)
     {
+        var ollama = _ollama.CurrentValue;
         var client = _httpClientFactory.CreateClient("ollama");
 
         var payload = new Dictionary<string, object?>
         {
-            ["model"] = _ollama.Model,
+            ["model"] = ollama.Model,
             ["prompt"] =
                 "Из текста выдели имя клиента, город и телефон. " +
                 "Город — любой населённый пункт, даже в падеже: «из Родников» → «Родники». " +
@@ -141,13 +150,13 @@ public sealed class ClientVoiceSearchService : IClientVoiceSearchService
             ["options"] = new { temperature = 0 },
         };
 
-        if (_ollama.Model.StartsWith("gemma4", StringComparison.OrdinalIgnoreCase))
+        if (ollama.Model.StartsWith("gemma4", StringComparison.OrdinalIgnoreCase))
         {
             payload["think"] = false;
         }
 
         using var response = await client.PostAsJsonAsync(
-            $"{_ollama.BaseUrl.TrimEnd('/')}/api/generate", payload, cancellationToken);
+            $"{ollama.BaseUrl.TrimEnd('/')}/api/generate", payload, cancellationToken);
 
         if (!response.IsSuccessStatusCode)
         {
@@ -176,6 +185,7 @@ public sealed class ClientVoiceSearchService : IClientVoiceSearchService
         string text,
         CancellationToken cancellationToken)
     {
+        var deepSeek = _deepSeek.CurrentValue;
         var client = _httpClientFactory.CreateClient("deepseek");
 
         const string systemPrompt =
@@ -186,7 +196,7 @@ public sealed class ClientVoiceSearchService : IClientVoiceSearchService
 
         var payload = new Dictionary<string, object?>
         {
-            ["model"] = _deepSeek.Model,
+            ["model"] = deepSeek.Model,
             ["messages"] = new object[]
             {
                 new { role = "system", content = systemPrompt },
@@ -203,7 +213,7 @@ public sealed class ClientVoiceSearchService : IClientVoiceSearchService
             Content = JsonContent.Create(payload),
         };
         request.Headers.Authorization =
-            new AuthenticationHeaderValue("Bearer", _deepSeek.ApiKey);
+            new AuthenticationHeaderValue("Bearer", deepSeek.ApiKey);
 
         using var response = await client.SendAsync(request, cancellationToken);
 

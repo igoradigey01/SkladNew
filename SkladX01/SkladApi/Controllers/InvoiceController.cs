@@ -17,18 +17,18 @@ public class InvoiceController : ControllerBase
 
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly IНоменклатураRepository _номенклатура;
-    private readonly OllamaSettings _ollama;
+    private readonly IOptionsMonitor<OllamaSettings> _ollama;
     private readonly ILogger<InvoiceController> _logger;
 
     public InvoiceController(
         IHttpClientFactory httpClientFactory,
         IНоменклатураRepository номенклатура,
-        IOptions<OllamaSettings> ollama,
+        IOptionsMonitor<OllamaSettings> ollama,
         ILogger<InvoiceController> logger)
     {
         _httpClientFactory = httpClientFactory;
         _номенклатура = номенклатура;
-        _ollama = ollama.Value;
+        _ollama = ollama;
         _logger = logger;
     }
 
@@ -50,6 +50,13 @@ public class InvoiceController : ControllerBase
         if (text.Length > MaxTextLength)
         {
             return BadRequest(new { error = $"Текст длиннее {MaxTextLength} символов." });
+        }
+
+        if (!_ollama.CurrentValue.Enabled)
+        {
+            return StatusCode(
+                StatusCodes.Status503ServiceUnavailable,
+                new { error = DisabledAiMessages.LocalModel });
         }
 
         IReadOnlyList<НоменклатураDto> products;
@@ -82,11 +89,11 @@ public class InvoiceController : ControllerBase
         }
         catch (HttpRequestException exception)
         {
-            _logger.LogError(exception, "Ollama недоступна: {BaseUrl}", _ollama.BaseUrl);
+            _logger.LogError(exception, "Ollama недоступна: {BaseUrl}", _ollama.CurrentValue.BaseUrl);
 
             return StatusCode(
                 StatusCodes.Status502BadGateway,
-                new { error = "Сервис распознавания недоступен. Проверьте Ollama на ks34." });
+                new { error = "Сервис распознавания недоступен. Проверьте настройки локальной модели." });
         }
         catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -115,25 +122,26 @@ public class InvoiceController : ControllerBase
         string text,
         CancellationToken cancellationToken)
     {
+        var ollama = _ollama.CurrentValue;
         var client = _httpClientFactory.CreateClient("ollama");
 
         // gemma4 по умолчанию тратит время на блок рассуждений — для разбора он не нужен.
         var payload = new Dictionary<string, object?>
         {
-            ["model"] = _ollama.Model,
+            ["model"] = ollama.Model,
             ["prompt"] = BuildPrompt(text),
             ["stream"] = false,
             ["format"] = InvoiceJsonParser.Schema,
             ["options"] = new { temperature = 0 },
         };
 
-        if (_ollama.Model.StartsWith("gemma4", StringComparison.OrdinalIgnoreCase))
+        if (ollama.Model.StartsWith("gemma4", StringComparison.OrdinalIgnoreCase))
         {
             payload["think"] = false;
         }
 
         using var response = await client.PostAsJsonAsync(
-            $"{_ollama.BaseUrl.TrimEnd('/')}/api/generate", payload, cancellationToken);
+            $"{ollama.BaseUrl.TrimEnd('/')}/api/generate", payload, cancellationToken);
 
         if (!response.IsSuccessStatusCode)
         {

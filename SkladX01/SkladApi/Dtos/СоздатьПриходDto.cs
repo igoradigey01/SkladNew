@@ -13,6 +13,12 @@ public class СоздатьПриходDto
     public string? Комментарий { get; set; }
 
     public List<СоздатьСтрокуПриходаDto> Строки { get; set; } = [];
+
+    /// <summary>
+    /// true — возврат товара поставщику: строки пишутся с Type = 6,
+    /// отрицательными Quantity и Sum, номер с префиксом «ВП-».
+    /// </summary>
+    public bool Возврат { get; set; }
 }
 
 public class СоздатьСтрокуПриходаDto

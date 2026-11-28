@@ -429,13 +429,13 @@ public class MultimodalRecognitionTests
         };
 
         var local = new OllamaMultimodalProvider(
-            Options.Create(new OllamaSettings { Model = "gemma4:e4b" }),
+            TestOptions.Monitor(new OllamaSettings { Model = "gemma4:e4b" }),
             ollamaClient,
             NullLogger<OllamaMultimodalProvider>.Instance);
 
         // Облако не настроено (нет ключа) — тесты проверяют локальную ветку.
         var cloud = new DeepSeekMultimodalProvider(
-            Options.Create(new DeepSeekSettings { ApiKey = string.Empty }),
+            TestOptions.Monitor(new DeepSeekSettings { ApiKey = string.Empty }),
             new HttpClient(new CapturingHandler(EmptyDocument()))
             {
                 BaseAddress = new Uri("https://api.deepseek.com"),

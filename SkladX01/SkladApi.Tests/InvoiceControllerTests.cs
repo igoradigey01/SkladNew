@@ -112,7 +112,7 @@ public class InvoiceControllerTests
     {
         var client = new HttpClient(new StubHandler(ollamaBody));
         var factory = new StubFactory(client);
-        var settings = Options.Create(new OllamaSettings
+        var settings = TestOptions.Monitor(new OllamaSettings
         {
             BaseUrl = "http://localhost:11434",
             Model = "test",

@@ -249,6 +249,203 @@ public class SupplierDealsEndpointTests
         Assert.Equal(750, saved.Sum);
     }
 
+    [Fact]
+    public async Task Receipt_create_passes_return_flag()
+    {
+        var repository = new StubReceivedGoodsRepository();
+
+        var (controller, _) = Create(products: repository);
+
+        var result = await controller.CreateReceipt(
+            DealId,
+            new СоздатьПриходDto
+            {
+                Возврат = true,
+                Строки =
+                [
+                    new СоздатьСтрокуПриходаDto
+                    {
+                        НоменклатураId = 49,
+                        Количество = 2,
+                        Цена = 100,
+                    },
+                ],
+            },
+            default);
+
+        Assert.Equal(DealId, repository.LastDealId);
+        Assert.True(repository.LastReturn);
+        Assert.IsType<ObjectResult>(result.Result);
+    }
+
+    [Fact]
+    public async Task Receipt_update_rejects_zero_quantity()
+    {
+        var rows = new List<СтрокаПриходаDto>
+        {
+            new()
+            {
+                Id = 127,
+                НоменклатураId = 5,
+                Номенклатура = "ДСП 16 мм",
+                Количество = 3,
+                Цена = 100,
+                Сумма = 300,
+            },
+        };
+
+        var (controller, _) = Create(
+            products: new StubReceivedGoodsRepository { Rows = rows },
+            receiptRows: rows);
+
+        var result = await controller.UpdateReceiptRows(
+            DealId,
+            ReceiptId,
+            new ОбновитьПриходDto
+            {
+                Строки =
+                [
+                    new ОбновитьСтрокуПриходаDto
+                    {
+                        Id = 127,
+                        Количество = 0,
+                        Цена = 100,
+                    },
+                ],
+            },
+            default);
+
+        Assert.IsType<BadRequestObjectResult>(result.Result);
+    }
+
+    [Fact]
+    public async Task Payment_create_returns_created_with_operation_type()
+    {
+        var repository = new StubSupplierPaymentsRepository();
+
+        var (controller, _) = Create(payments: repository);
+
+        var result = await controller.CreatePayment(
+            DealId,
+            new СоздатьВыплатуDto
+            {
+                Сумма = 500,
+                СпособОплаты = 2,
+                НомерДокумента = "ПП-1",
+            },
+            default);
+
+        Assert.Equal(DealId, repository.LastDealId);
+        Assert.Equal(500, repository.LastCreated?.Сумма);
+
+        var created = Assert.IsType<ObjectResult>(result.Result);
+        Assert.Equal(201, created.StatusCode);
+
+        var payment = Assert.IsType<ОтданныеДеньгиDto>(created.Value);
+        Assert.Equal(2, payment.ОперацияТип);
+        Assert.Equal(2, payment.СпособОплаты);
+    }
+
+    [Fact]
+    public async Task Payment_create_rejects_zero_sum()
+    {
+        var (controller, _) = Create();
+
+        var result = await controller.CreatePayment(
+            DealId,
+            new СоздатьВыплатуDto { Сумма = 0 },
+            default);
+
+        Assert.IsType<BadRequestObjectResult>(result.Result);
+    }
+
+    [Fact]
+    public async Task Payment_refund_create_uses_operation_type_one()
+    {
+        var repository = new StubSupplierPaymentsRepository();
+
+        var (controller, _) = Create(payments: repository);
+
+        var result = await controller.CreatePayment(
+            DealId,
+            new СоздатьВыплатуDto { Сумма = 200, Возврат = true },
+            default);
+
+        var created = Assert.IsType<ObjectResult>(result.Result);
+        var payment = Assert.IsType<ОтданныеДеньгиDto>(created.Value);
+        Assert.Equal(1, payment.ОперацияТип);
+    }
+
+    [Fact]
+    public async Task Delete_receipt_removes_rows()
+    {
+        var rows = new List<СтрокаПриходаDto>
+        {
+            new()
+            {
+                Id = 127,
+                НоменклатураId = 5,
+                Номенклатура = "ДСП 16 мм",
+                Количество = 3,
+                Цена = 100,
+                Сумма = 300,
+            },
+        };
+
+        var (controller, context) = Create(
+            products: new StubReceivedGoodsRepository { Rows = rows },
+            receiptRows: rows);
+
+        var result = await controller.DeleteReceipt(DealId, ReceiptId, default);
+
+        Assert.IsType<NoContentResult>(result);
+        Assert.Empty(context.Приходы.Where(x => x.UETR == ReceiptId));
+    }
+
+    [Fact]
+    public async Task Delete_receipt_returns_not_found_for_foreign_deal()
+    {
+        var (controller, _) = Create(
+            products: new StubReceivedGoodsRepository { ReceiptBelongs = false });
+
+        var result = await controller.DeleteReceipt(DealId, ReceiptId, default);
+
+        Assert.IsType<NotFoundResult>(result);
+    }
+
+    [Fact]
+    public async Task Delete_payment_removes_row()
+    {
+        var payment = new ОтданныеДеньгиDto
+        {
+            Id = 5000,
+            Дата = new DateTime(2023, 11, 5),
+            Сумма = 1000,
+            СделкаId = DealId,
+            ОперацияТип = 2,
+        };
+
+        var (controller, context) = Create(
+            payments: new StubSupplierPaymentsRepository { Item = payment },
+            seededPayment: payment);
+
+        var result = await controller.DeletePayment(DealId, 5000, default);
+
+        Assert.IsType<NoContentResult>(result);
+        Assert.Null(await context.Деньги.FindAsync(5000));
+    }
+
+    [Fact]
+    public async Task Delete_payment_returns_not_found_for_unknown_payment()
+    {
+        var (controller, _) = Create(
+            payments: new StubSupplierPaymentsRepository { Item = null });
+
+        var result = await controller.DeletePayment(DealId, 999, default);
+
+        Assert.IsType<NotFoundResult>(result);
+    }
+
     private static (ПоставщикController Controller, SkladContext Context) Create(
         IReadOnlyList<СделкаПоставщикаDto>? deals = null,
         ПоставщикSummaryDto? summary = null,
@@ -376,6 +573,7 @@ public class SupplierDealsEndpointTests
         public bool ReceiptBelongs { get; init; } = true;
         public Guid? LastDealId { get; private set; }
         public Guid? LastReceiptId { get; private set; }
+        public bool? LastReturn { get; private set; }
 
         public Task<IReadOnlyList<ПолученныйТоварDto>> GetByDealIdAsync(Guid dealId)
         {
@@ -406,9 +604,11 @@ public class SupplierDealsEndpointTests
             DateTime? date,
             string? comment,
             IReadOnlyList<СоздатьСтрокуПриходаDto> rows,
+            bool возврат,
             CancellationToken cancellationToken = default)
         {
             LastDealId = dealId;
+            LastReturn = возврат;
 
             return Task.FromResult(
                 new СозданиеПриходаРезультат(СозданиеПриходаСтатус.Успех));
@@ -434,6 +634,30 @@ public class SupplierDealsEndpointTests
         {
             LastDealId = dealId;
             return Task.FromResult(Item);
+        }
+
+        public СоздатьВыплатуDto? LastCreated { get; private set; }
+
+        public Task<СозданиеВыплатыРезультат> CreateAsync(
+            Guid dealId,
+            СоздатьВыплатуDto dto,
+            CancellationToken cancellationToken = default)
+        {
+            LastDealId = dealId;
+            LastCreated = dto;
+
+            return Task.FromResult(
+                new СозданиеВыплатыРезультат(
+                    СозданиеВыплатыСтатус.Успех,
+                    new ОтданныеДеньгиDto
+                    {
+                        Id = 1,
+                        Дата = dto.Дата ?? DateTime.Now,
+                        Сумма = dto.Сумма,
+                        СделкаId = dealId,
+                        СпособОплаты = dto.СпособОплаты ?? 1,
+                        ОперацияТип = dto.Возврат ? 1 : 2,
+                    }));
         }
     }
 }

@@ -39,7 +39,7 @@ public sealed class SmartAiRouter : IMultimodalAiProvider
         _logger = logger;
     }
 
-    public bool IsConfigured => true;
+    public bool IsConfigured => _local.IsConfigured || _cloud.IsConfigured;
 
     public async Task<ParsedDocumentDto> ParseAsync(
         byte[]? imageBytes,
@@ -49,6 +49,20 @@ public sealed class SmartAiRouter : IMultimodalAiProvider
         _tracker.RecordUserActivity();
 
         var cloudReady = _cloud.IsConfigured;
+
+        // Ollama выключена настройками — не занимаем GPU-слот и не зондируем сеть.
+        if (!_local.IsConfigured)
+        {
+            if (cloudReady)
+            {
+                _logger.LogInformation("Локальная модель отключена — запрос уходит в облако");
+
+                return await _cloud.ParseAsync(imageBytes, text, cancellationToken);
+            }
+
+            throw new AiFeaturesDisabledException(
+                "Локальная модель отключена (Ollama:Enabled=false), облачный провайдер не настроен.");
+        }
 
         if (!await _slots.TryAcquireAsync(cancellationToken))
         {

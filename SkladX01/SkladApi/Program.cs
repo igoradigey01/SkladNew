@@ -14,6 +14,16 @@ using SkladDB.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Настройки LLM из админки: файл перекрывает appsettings.json и перечитывается
+// при сохранении (reloadOnChange + принудительный Reload в LlmSettingsStore).
+// Подключается последним, поэтому имеет наивысший приоритет: при наличии файла
+// переменные окружения (например, Ollama__Enabled) и аргументы командной строки
+// НЕ перекроют его значения.
+builder.Configuration.AddJsonFile(
+    LlmSettingsStore.FileName,
+    optional: true,
+    reloadOnChange: true);
+
 var skladConnection = RequireConnection(builder.Configuration, "SkladDb");
 var hrConnection = RequireConnection(builder.Configuration, "HRDb");
 
@@ -41,23 +51,38 @@ builder.Services.AddScoped<IСкладRepository, СкладRepository>();
 builder.Services.AddScoped<IClientVoiceSearchService, ClientVoiceSearchService>();
 builder.Services.Configure<DeepSeekSettings>(
     builder.Configuration.GetSection(DeepSeekSettings.SectionName));
+builder.Services.Configure<OllamaSettings>(
+    builder.Configuration.GetSection(OllamaSettings.SectionName));
 builder.Services.Configure<AiRouterSettings>(
     builder.Configuration.GetSection(AiRouterSettings.SectionName));
 builder.Services.Configure<EmbeddingBackfillSettings>(
     builder.Configuration.GetSection(EmbeddingBackfillSettings.SectionName));
 
+// Ollama: сервисы регистрируются всегда, а включают/выключают их фасады
+// (Switchable*), которые читают настройки в момент запроса. Поэтому админка
+// может менять флаг и адрес без перезапуска приложения.
 builder.Services.AddSingleton<LocalNodeStateTracker>();
 builder.Services.AddSingleton<GpuSlotLimiter>();
 
 // Локальный провайдер Ollama: Circuit Breaker + таймаут генерации.
 builder.Services.AddHttpClient<OllamaMultimodalProvider>((services, client) =>
 {
-    var ollama = services.GetRequiredService<IOptions<OllamaSettings>>().Value;
-    client.BaseAddress = new Uri(ollama.BaseUrl);
-    client.Timeout = TimeSpan.FromSeconds(ollama.TimeoutSeconds);
+    var ollama = services.GetRequiredService<IOptionsMonitor<OllamaSettings>>().CurrentValue;
+
+    if (Uri.TryCreate(ollama.BaseUrl, UriKind.Absolute, out var baseUri))
+    {
+        client.BaseAddress = baseUri;
+    }
+
+    // Реальный лимит задаёт resilience-pipeline (AddTimeout), а не HttpClient.
+    client.Timeout = Timeout.InfiniteTimeSpan;
 })
-.AddResilienceHandler("local-ai", pipeline =>
+.AddResilienceHandler("local-ai", (pipeline, context) =>
 {
+    var ollama = context.ServiceProvider
+        .GetRequiredService<IOptionsMonitor<OllamaSettings>>().CurrentValue;
+    var timeout = TimeSpan.FromSeconds(Math.Clamp(ollama.TimeoutSeconds, 5, 300));
+
     pipeline.AddCircuitBreaker(new HttpCircuitBreakerStrategyOptions
     {
         SamplingDuration = TimeSpan.FromSeconds(60),
@@ -65,36 +90,61 @@ builder.Services.AddHttpClient<OllamaMultimodalProvider>((services, client) =>
         MinimumThroughput = 2,
         BreakDuration = TimeSpan.FromSeconds(30),
     });
-    pipeline.AddTimeout(TimeSpan.FromSeconds(20));
+    pipeline.AddTimeout(timeout);
 });
 
-builder.Services.AddTransient<ILocalAiProvider>(
-    services => services.GetRequiredService<OllamaMultimodalProvider>());
+builder.Services.AddTransient<ILocalAiProvider, SwitchableLocalAiProvider>();
 
 // Быстрый зонд живости Ollama (600 мс).
 builder.Services.AddHttpClient<OllamaHealthProbe>((services, client) =>
 {
-    var ollama = services.GetRequiredService<IOptions<OllamaSettings>>().Value;
-    client.BaseAddress = new Uri(ollama.BaseUrl);
+    var ollama = services.GetRequiredService<IOptionsMonitor<OllamaSettings>>().CurrentValue;
+
+    if (Uri.TryCreate(ollama.BaseUrl, UriKind.Absolute, out var baseUri))
+    {
+        client.BaseAddress = baseUri;
+    }
+
     client.Timeout = TimeSpan.FromMilliseconds(600);
 });
 
-builder.Services.AddTransient<ILocalNodeHealthProbe>(
-    services => services.GetRequiredService<OllamaHealthProbe>());
+builder.Services.AddTransient<ILocalNodeHealthProbe, SwitchableLocalNodeHealthProbe>();
 
 // Облачный провайдер DeepSeek Flash (vision + JSON Output).
 builder.Services.AddHttpClient<DeepSeekMultimodalProvider>((services, client) =>
 {
-    var deepSeek = services.GetRequiredService<IOptions<DeepSeekSettings>>().Value;
-    client.BaseAddress = new Uri(deepSeek.BaseUrl);
-    client.Timeout = TimeSpan.FromSeconds(deepSeek.TimeoutSeconds);
+    var deepSeek = services.GetRequiredService<IOptionsMonitor<DeepSeekSettings>>().CurrentValue;
+
+    if (Uri.TryCreate(deepSeek.BaseUrl, UriKind.Absolute, out var baseUri))
+    {
+        client.BaseAddress = baseUri;
+    }
+
+    // Реальные лимиты задаёт resilience-pipeline (Attempt/TotalRequestTimeout).
+    client.Timeout = Timeout.InfiniteTimeSpan;
 })
-.AddStandardResilienceHandler(options =>
+.AddResilienceHandler("deepseek", (pipeline, context) =>
 {
-    options.Retry.MaxRetryAttempts = 1;
-    options.Retry.DisableForUnsafeHttpMethods();
-    options.AttemptTimeout.Timeout = TimeSpan.FromSeconds(25);
-    options.CircuitBreaker.SamplingDuration = TimeSpan.FromSeconds(60);
+    var deepSeek = context.ServiceProvider
+        .GetRequiredService<IOptionsMonitor<DeepSeekSettings>>().CurrentValue;
+    var attempt = TimeSpan.FromSeconds(Math.Clamp(deepSeek.TimeoutSeconds, 5, 300));
+
+    // Попытка: TimeoutSeconds; весь запрос (с учётом одного ретрая) — TimeoutSeconds * 2.
+    pipeline.AddTimeout(attempt);
+    pipeline.AddCircuitBreaker(new HttpCircuitBreakerStrategyOptions
+    {
+        SamplingDuration = TimeSpan.FromSeconds(60),
+        FailureRatio = 0.5,
+        MinimumThroughput = 100,
+        BreakDuration = TimeSpan.FromSeconds(5),
+    });
+    pipeline.AddRetry(new HttpRetryStrategyOptions
+    {
+        MaxRetryAttempts = 1,
+        BackoffType = DelayBackoffType.Exponential,
+        UseJitter = true,
+    });
+    pipeline.AddTimeout(TimeSpan.FromSeconds(Math.Clamp(deepSeek.TimeoutSeconds, 5, 300) * 2));
 });
 
 builder.Services.AddTransient<ICloudAiProvider>(
@@ -107,30 +157,43 @@ builder.Services.AddScoped<IMultimodalRecognitionService, MultimodalRecognitionS
 builder.Services.AddSignalR();
 builder.Services.AddSingleton<ParsingJobQueue>();
 builder.Services.AddHostedService<ParsingQueueWorker>();
-builder.Services.AddHostedService<EmbeddingBackfillService>();
 
 builder.Services.AddScoped<IAuditLogRepository, AuditLogRepository>();
 builder.Services.AddScoped<IEmployeeContext, EmployeeContext>();
 builder.Services.AddScoped<IAuditService, AuditService>();
 
-builder.Services.Configure<OllamaSettings>(
-    builder.Configuration.GetSection(OllamaSettings.SectionName));
+// Настройки LLM из админки и единый статус для индикатора в шапке.
+builder.Services.AddSingleton<ILlmSettingsStore, LlmSettingsStore>();
+builder.Services.AddSingleton<LlmStatusService>();
 
 builder.Services.AddHttpClient<OllamaEmbeddingService>();
-builder.Services.AddTransient<IEmbeddingService>(
-    services => services.GetRequiredService<OllamaEmbeddingService>());
+builder.Services.AddTransient<IEmbeddingService, SwitchableEmbeddingService>();
 
 builder.Services.AddHttpClient("ollama", (services, client) =>
 {
-    var ollama = services.GetRequiredService<IOptions<OllamaSettings>>().Value;
+    var ollama = services.GetRequiredService<IOptionsMonitor<OllamaSettings>>().CurrentValue;
     client.Timeout = TimeSpan.FromSeconds(ollama.TimeoutSeconds);
 });
 
+// Backfill эмбеддингов: hosted всегда, но при выключенной модели цикл пропускается.
+builder.Services.AddHostedService<EmbeddingBackfillService>();
+
 builder.Services.AddHttpClient("deepseek", (services, client) =>
 {
-    var deepSeek = services.GetRequiredService<IOptions<DeepSeekSettings>>().Value;
-    client.BaseAddress = new Uri(deepSeek.BaseUrl);
+    var deepSeek = services.GetRequiredService<IOptionsMonitor<DeepSeekSettings>>().CurrentValue;
+
+    if (Uri.TryCreate(deepSeek.BaseUrl, UriKind.Absolute, out var baseUri))
+    {
+        client.BaseAddress = baseUri;
+    }
+
     client.Timeout = TimeSpan.FromSeconds(deepSeek.TimeoutSeconds);
+});
+
+// Проверка интернета для индикатора: любой HTTP-ответ = сеть доступна.
+builder.Services.AddHttpClient("internet", client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(5);
 });
 
 builder.Services.AddDbContext<HRContext>(options =>
@@ -157,6 +220,7 @@ builder.Services.AddProblemDetails();
 var app = builder.Build();
 
 WarnIfWhisperMissing(app);
+LogLlmMode(app);
 
 app.UseExceptionHandler();
 
@@ -205,4 +269,19 @@ static void WarnIfWhisperMissing(WebApplication app)
     }
 
     app.Logger.LogWarning("{Message}", message);
+}
+
+static void LogLlmMode(WebApplication app)
+{
+    var local = app.Configuration.GetSection(OllamaSettings.SectionName);
+    var cloud = app.Configuration.GetSection(DeepSeekSettings.SectionName);
+
+    app.Logger.LogInformation(
+        "LLM: Ollama={LocalEnabled} ({LocalUrl}), облако={CloudEnabled} ({CloudUrl}). " +
+        "Настройки из админки хранятся в {File} и применяются без перезапуска.",
+        local.GetValue<bool>(nameof(OllamaSettings.Enabled)),
+        local[nameof(OllamaSettings.BaseUrl)],
+        cloud.GetValue<bool>(nameof(DeepSeekSettings.Enabled)),
+        cloud[nameof(DeepSeekSettings.BaseUrl)],
+        LlmSettingsStore.FileName);
 }

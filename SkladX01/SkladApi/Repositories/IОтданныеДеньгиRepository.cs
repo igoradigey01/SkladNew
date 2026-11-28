@@ -10,4 +10,9 @@ public interface IОтданныеДеньгиRepository
         Guid dealId,
         int paymentId,
         CancellationToken cancellationToken = default);
+
+    Task<СозданиеВыплатыРезультат> CreateAsync(
+        Guid dealId,
+        СоздатьВыплатуDto dto,
+        CancellationToken cancellationToken = default);
 }

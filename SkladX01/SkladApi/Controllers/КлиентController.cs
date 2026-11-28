@@ -320,6 +320,29 @@ public class КлиентController : ControllerBase
                 dto.Возврат,
                 cancellationToken);
         }
+        catch (SqlException exception) when (exception.Number == 547)
+        {
+            _logger.LogWarning(
+                exception,
+                "Накладная отклонена ограничениями БД (сделка {DealId})",
+                dealId);
+
+            return Conflict(new
+            {
+                error = "Данные накладной нарушают ограничения базы.",
+                detail = exception.Message,
+            });
+        }
+        catch (SqlException exception) when (exception.Number >= 50000)
+        {
+            _logger.LogWarning(
+                exception,
+                "Накладная отклонена базой (сделка {DealId}, код {Number})",
+                dealId,
+                exception.Number);
+
+            return BadRequest(new { error = exception.Message });
+        }
         catch (SqlException exception)
         {
             _logger.LogError(
@@ -329,7 +352,7 @@ public class КлиентController : ControllerBase
 
             return StatusCode(
                 StatusCodes.Status503ServiceUnavailable,
-                new { error = "База данных недоступна: проверьте SQL Server." });
+                new { error = "База данных недоступна: проверьте SQL Server.", detail = exception.Message });
         }
 
         return result.Статус switch
@@ -393,6 +416,29 @@ public class КлиентController : ControllerBase
             result = await _принятыеДеньгиRepository.CreateAsync(
                 dealId, dto, cancellationToken);
         }
+        catch (SqlException exception) when (exception.Number == 547)
+        {
+            _logger.LogWarning(
+                exception,
+                "Платёж отклонён ограничениями БД (сделка {DealId})",
+                dealId);
+
+            return Conflict(new
+            {
+                error = "Данные платежа нарушают ограничения базы.",
+                detail = exception.Message,
+            });
+        }
+        catch (SqlException exception) when (exception.Number >= 50000)
+        {
+            _logger.LogWarning(
+                exception,
+                "Платёж отклонён базой (сделка {DealId}, код {Number})",
+                dealId,
+                exception.Number);
+
+            return BadRequest(new { error = exception.Message });
+        }
         catch (SqlException exception)
         {
             _logger.LogError(
@@ -402,7 +448,7 @@ public class КлиентController : ControllerBase
 
             return StatusCode(
                 StatusCodes.Status503ServiceUnavailable,
-                new { error = "База данных недоступна: проверьте SQL Server." });
+                new { error = "База данных недоступна: проверьте SQL Server.", detail = exception.Message });
         }
 
         return result.Статус switch

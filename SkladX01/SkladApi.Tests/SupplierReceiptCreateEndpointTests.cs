@@ -132,6 +132,8 @@ public class SupplierReceiptCreateEndpointTests
     {
         public Guid? LastDealId { get; private set; }
 
+        public bool? LastReturn { get; private set; }
+
         public Task<IReadOnlyList<ПолученныйТоварDto>> GetByDealIdAsync(Guid dealId) =>
             Task.FromResult<IReadOnlyList<ПолученныйТоварDto>>([]);
 
@@ -151,9 +153,11 @@ public class SupplierReceiptCreateEndpointTests
             DateTime? date,
             string? comment,
             IReadOnlyList<СоздатьСтрокуПриходаDto> rows,
+            bool возврат,
             CancellationToken cancellationToken = default)
         {
             LastDealId = dealId;
+            LastReturn = возврат;
 
             return Task.FromResult(result);
         }

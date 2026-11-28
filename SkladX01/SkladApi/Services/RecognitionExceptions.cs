@@ -15,3 +15,6 @@ public sealed class UnsupportedImageFormatException(string message) : Exception(
 /// <summary>Ни локальная модель, ни облако не смогли обработать запрос.</summary>
 public sealed class RecognitionUnavailableException(string message, Exception? inner = null)
     : Exception(message, inner);
+
+/// <summary>Модели распознавания отключены конфигурацией (Ollama:Enabled=false).</summary>
+public sealed class AiFeaturesDisabledException(string message) : Exception(message);

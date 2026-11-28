@@ -68,6 +68,12 @@ public class NomenclatureController : ControllerBase
             return BadRequest(new { error = "Поисковый запрос пуст." });
         }
 
+        // Векторный поиск выключен — прозрачно отдаём лексический результат.
+        if (!_embeddings.IsAvailable)
+        {
+            return Ok(await LexicalSearchAsync(q.Trim(), limit));
+        }
+
         float[] query;
 
         try
@@ -80,7 +86,7 @@ public class NomenclatureController : ControllerBase
 
             return StatusCode(
                 StatusCodes.Status502BadGateway,
-                new { error = "Сервис эмбеддингов недоступен (Ollama на ks34)." });
+                new { error = "Сервис эмбеддингов недоступен. Проверьте настройки локальной модели." });
         }
 
         var rows = await _номенклатура.GetWithVectorAsync();
@@ -115,6 +121,11 @@ public class NomenclatureController : ControllerBase
         }
 
         var text = q.Trim();
+
+        if (!_embeddings.IsAvailable)
+        {
+            return Ok(await LexicalCandidatesAsync(text, limit));
+        }
 
         float[] query;
 
@@ -169,6 +180,13 @@ public class NomenclatureController : ControllerBase
         [FromQuery] int batch = 16,
         CancellationToken cancellationToken = default)
     {
+        if (!_embeddings.IsAvailable)
+        {
+            return StatusCode(
+                StatusCodes.Status503ServiceUnavailable,
+                new { error = DisabledAiMessages.LocalModel });
+        }
+
         await _номенклатура.EnsureVectorColumnAsync();
 
         var pending = await _номенклатура.GetWithoutVectorAsync();
@@ -584,6 +602,25 @@ public class NomenclatureController : ControllerBase
             default:
                 return null;
         }
+    }
+
+    /// <summary>
+    /// Прозрачный лексический поиск, когда векторный отключён (Ollama:Enabled=false).
+    /// Форма ответа совпадает с <c>GET /api/nomenclature/search</c>.
+    /// </summary>
+    private async Task<List<object>> LexicalSearchAsync(string text, int limit)
+    {
+        var rows = await _номенклатура.QuickSearchAsync(text, limit);
+
+        return rows
+            .Select(row => (object)new
+            {
+                row.Id,
+                name = row.Название,
+                // Приводим к шкале косинуса 0..1, как у векторного ответа.
+                score = Math.Round((double)FuzzyMatcher.Similarity(text, row.Название) / 100, 4),
+            })
+            .ToList();
     }
 
     /// <summary>Лексический fallback: новые позиции без вектора всё равно находятся.</summary>
