@@ -37,9 +37,9 @@ cd SkladNew/SkladX01/SkladApi
 # один раз: строки подключения в User Secrets
 dotnet user-secrets init
 dotnet user-secrets set "ConnectionStrings:SkladDb" \
-  "Server=127.0.0.1,1433;Database=Sklad_v4.1.1;User Id=sa;Password=<пароль>;TrustServerCertificate=True;"
+  "Server=127.0.0.1,1433;Database=Sklad_v4.1.1;User Id=app_sklad01;Password=<пароль>;TrustServerCertificate=True;"
 dotnet user-secrets set "ConnectionStrings:HRDb" \
-  "Server=127.0.0.1,1433;Database=Sklad_v1_HR;User Id=sa;Password=<пароль>;TrustServerCertificate=True;"
+  "Server=127.0.0.1,1433;Database=Sklad_v1_HR;User Id=app_sklad01;Password=<пароль>;TrustServerCertificate=True;"
 
 # сборка и запуск
 cd ..
