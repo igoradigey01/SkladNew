@@ -17,6 +17,10 @@ public class NomenclatureController : ControllerBase
     private const int МаксимальнаяДлинаАртикула = 50;
     private const int МаксимальнаяДлинаКраткогоНазвания = 50;
 
+    // Верхняя граница батча: одна накладная крупнее вряд ли будет, а Ollama
+    // получает один HTTP-запрос на весь список.
+    private const int МаксимумПозицийВBatch = 100;
+
     private readonly IНоменклатураRepository _номенклатура;
     private readonly IEmbeddingService _embeddings;
     private readonly ILogger<NomenclatureController> _logger;
@@ -146,30 +150,78 @@ public class NomenclatureController : ControllerBase
 
         var rows = await _номенклатура.GetWithVectorAsync();
 
-        var scored = rows
-            .Where(row => !FuzzyMatcher.NumbersConflict(text, row.Название))
-            .Select(row =>
-            {
-                var cosine = VectorMath.Cosine(query, VectorMath.ToFloats(row.Вектор));
-                var lexical = FuzzyMatcher.Similarity(text, row.Название);
-
-                return new
-                {
-                    row.Id,
-                    name = row.Название,
-                    price = row.ЦенаПродажная,
-                    score = Math.Round(cosine * 50 + lexical * 0.5, 1),
-                    cosine = Math.Round(cosine, 3),
-                    lexical,
-                };
-            })
-            .OrderByDescending(item => item.score)
-            .Take(Math.Clamp(limit, 1, 20))
-            .ToList();
+        var scored = ScoreCandidates(text, query, rows, limit);
 
         return scored.Count == 0
             ? Ok(await LexicalCandidatesAsync(text, limit))
             : Ok(scored);
+    }
+
+    /// <summary>
+    /// Кандидаты для нескольких позиций сразу: один вызов эмбеддингов на весь батч
+    /// и одно чтение таблицы векторов. Для накладной из 20 строк это 1 запрос
+    /// к Ollama вместо 20.
+    /// </summary>
+    [HttpPost("candidates/batch")]
+    public async Task<IActionResult> CandidatesBatch(
+        [FromBody] CandidatesBatchRequest? request,
+        CancellationToken cancellationToken = default)
+    {
+        var queries = (request?.Queries ?? [])
+            .Select(query => query?.Trim() ?? string.Empty)
+            .Where(query => query.Length > 0)
+            .ToList();
+
+        if (queries.Count == 0)
+        {
+            return BadRequest(new { error = "Список позиций пуст." });
+        }
+
+        if (queries.Count > МаксимумПозицийВBatch)
+        {
+            return BadRequest(
+                new { error = $"Слишком много позиций: не больше {МаксимумПозицийВBatch}." });
+        }
+
+        var limit = Math.Clamp(request?.Limit ?? 5, 1, 20);
+
+        if (!_embeddings.IsAvailable)
+        {
+            return Ok(await LexicalBatchAsync(queries, limit));
+        }
+
+        float[][] vectors;
+
+        try
+        {
+            vectors = await _embeddings.GetEmbeddingsAsync(queries, cancellationToken);
+        }
+        catch (Exception exception)
+            when (!cancellationToken.IsCancellationRequested
+                && exception is HttpRequestException or TaskCanceledException)
+        {
+            _logger.LogWarning(
+                exception, "Эмбеддинг недоступен — лексический fallback в candidates/batch");
+
+            return Ok(await LexicalBatchAsync(queries, limit));
+        }
+
+        var rows = await _номенклатура.GetWithVectorAsync();
+
+        var results = new List<CandidatesBatchItem>(queries.Count);
+
+        for (var index = 0; index < queries.Count; index++)
+        {
+            var scored = ScoreCandidates(queries[index], vectors[index], rows, limit);
+
+            results.Add(new CandidatesBatchItem(
+                queries[index],
+                scored.Count > 0
+                    ? scored
+                    : await LexicalCandidatesAsync(queries[index], limit)));
+        }
+
+        return Ok(results);
     }
 
     /// <summary>
@@ -646,8 +698,49 @@ public class NomenclatureController : ControllerBase
             .ToList();
     }
 
+    /// <summary>Гибридный скор: косинус 50% + Левенштейн 50%, числа из разных диапазонов отсекаются.</summary>
+    private static List<НоменклатураКандидатDto> ScoreCandidates(
+        string text,
+        float[] query,
+        IReadOnlyList<НоменклатураВекторDto> rows,
+        int limit) =>
+        rows
+            .Where(row => !FuzzyMatcher.NumbersConflict(text, row.Название))
+            .Select(row =>
+            {
+                var cosine = VectorMath.Cosine(query, VectorMath.ToFloats(row.Вектор));
+                var lexical = FuzzyMatcher.Similarity(text, row.Название);
+
+                return new НоменклатураКандидатDto(
+                    row.Id,
+                    row.Название,
+                    row.ЦенаПродажная,
+                    Math.Round(cosine * 50 + lexical * 0.5, 1),
+                    Math.Round(cosine, 3),
+                    lexical);
+            })
+            .OrderByDescending(item => item.Score)
+            .Take(Math.Clamp(limit, 1, 20))
+            .ToList();
+
+    /// <summary>Лексический fallback для всего батча: сеть не трогаем.</summary>
+    private async Task<List<CandidatesBatchItem>> LexicalBatchAsync(
+        IReadOnlyList<string> queries,
+        int limit)
+    {
+        var results = new List<CandidatesBatchItem>(queries.Count);
+
+        foreach (var query in queries)
+        {
+            results.Add(new CandidatesBatchItem(
+                query, await LexicalCandidatesAsync(query, limit)));
+        }
+
+        return results;
+    }
+
     /// <summary>Лексический fallback: новые позиции без вектора всё равно находятся.</summary>
-    private async Task<List<object>> LexicalCandidatesAsync(string text, int limit)
+    private async Task<List<НоменклатураКандидатDto>> LexicalCandidatesAsync(string text, int limit)
     {
         var rows = await _номенклатура.QuickSearchAsync(text, limit);
 
@@ -656,15 +749,13 @@ public class NomenclatureController : ControllerBase
             {
                 var lexical = FuzzyMatcher.Similarity(text, row.Название);
 
-                return (object)new
-                {
+                return new НоменклатураКандидатDto(
                     row.Id,
-                    name = row.Название,
-                    price = row.ЦенаПродажная,
-                    score = Math.Round(lexical * 0.5, 1),
-                    cosine = (double?)null,
-                    lexical,
-                };
+                    row.Название,
+                    row.ЦенаПродажная,
+                    Math.Round(lexical * 0.5, 1),
+                    null,
+                    lexical);
             })
             .ToList();
     }

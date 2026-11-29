@@ -299,6 +299,7 @@ GET  /api/nomenclature/references
 GET  /api/nomenclature/next-code                       следующий свободный код НМ-00042
 GET  /api/nomenclature/kinds/{видId:int}/characteristics
 GET  /api/nomenclature/candidates?q=&limit=            косинус Ollama + Левенштейн
+POST /api/nomenclature/candidates/batch                кандидаты сразу для N позиций
 POST /api/nomenclature                                 создание (400 — валидация, 409 — дубль кода)
 POST /api/nomenclature/embeddings/rebuild              пересчёт векторов
 GET  /api/references/{types|groups|kinds}
@@ -401,7 +402,9 @@ GET/PUT /api/llm/...                                   см. «Управлен�
 - Модель путает размер с количеством («шайба 10, 100 штук» → qty=10) — лечится
   few-shot примерами в промте, не кодом.
 - `candidates` — один запрос на позицию: 20 позиций = 20 вызовов Ollama и чтений
-  таблицы векторов. При замедлении нужен batch-эндпоинт.
+  таблицы векторов. Для накладной используйте `POST /candidates/batch`: один вызов
+  эмбеддингов (`/api/embed` принимает массив) и одно чтение векторов на весь
+  документ; лимит — 100 позиций, пустые запросы отбрасываются.
 - Качество `candidates` зависит от заполненной колонки `[Вектор]`
   (`POST /api/nomenclature/embeddings/rebuild`); новые позиции получают вектор
   в `Create` и добираются `EmbeddingBackfillService`.
