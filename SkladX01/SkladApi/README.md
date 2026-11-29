@@ -163,12 +163,25 @@ dotnet user-secrets set "Ollama:BaseUrl" "http://10.42.0.100:11434"
 «Пересобрать векторы» в админке (`POST /api/nomenclature/embeddings/rebuild`)
 или фоном. Состояние узла и покрытие — `GET /api/nomenclature/embeddings/status`.
 
-**Деплой.** Узел `bge-m3` (контейнер `bge-m3`, `shop-network`) поднимается файлом
-`SkladApi/docker-compose.bge.yml`; модель уже лежит в томе `SkladApi/ollama_bge_data`,
-`ollama pull` после обычного перезапуска не нужен. Контейнер API должен быть
-подключён к `shop-network` (`networks: [default, shop-network]`), иначе имя
-`bge-m3` не резолвится; из хоста узел доступен как `http://127.0.0.1:11434`
-(порт опубликован только на loopback).
+**Деплой (эта машина).** Инфраструктура лежит вне git-репозитория:
+
+| Что | Файл / путь |
+|---|---|
+| `bge-m3` (dev) | `/mnt/developer/bge-m3/docker-compose.yml` — сеть `shop-network`, порт только на loopback, данные `/mnt/developer/ollama_bge_data` |
+| `bge-m3` (прод) | `/mnt/developer/bge-m3/docker-compose.release.yml` — сеть `saas-net`, 8 параллельных запросов, данные `/mnt/data/ollama_bge_data` |
+| MS SQL (dev) | `/mnt/developer/mssql-dev/docker-compose.yml` — контейнер `mssql_dev`, том `/mnt/developer/mssql_data`, лимит памяти 4 ГБ |
+| MS SQL (прод) | `/mnt/developer/mssql-dev/docker-compose.release.yml` — `mssql-shared`, 36 ГБ, сеть `saas-net`, порт 1433 не публикуется |
+
+Модель `bge-m3` уже загружена в том, `ollama pull` после обычного перезапуска не
+нужен. Из хоста узел доступен как `http://127.0.0.1:11434`, из контейнеров —
+`http://bge-m3:11434` (контейнер API должен быть в `shop-network`).
+
+MS SQL: `sa` в строке подключения приложения не используется. Логины —
+`app_sklad01` (`db_owner` только в `Sklad_v4.1.1` и `Sklad_v1_HR`),
+`srv_admin` (создание клиентских баз), `srv_backup` (только `BACKUP DATABASE`);
+пароли — в `/mnt/developer/mssql-dev/.env` (chmod 600), строка подключения
+приложения — в user-secrets (`dotnet user-secrets list`). Подробности —
+`/mnt/developer/mssql-dev/README.md`.
 
 Таймауты генерации берутся из настроек: у Ollama — `AddTimeout(TimeoutSeconds)`,
 у DeepSeek — попытка `TimeoutSeconds`, весь запрос с учётом одного ретрая —
