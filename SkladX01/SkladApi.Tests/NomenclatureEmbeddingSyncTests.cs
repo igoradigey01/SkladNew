@@ -157,6 +157,8 @@ public class NomenclatureEmbeddingSyncTests
     {
         public bool IsAvailable { get; init; } = true;
 
+        public int Dimensions => 768;
+
         public Func<string, float[]>? OnEmbedding { get; set; }
 
         public Task<float[]> GetEmbeddingAsync(
@@ -181,6 +183,9 @@ public class NomenclatureEmbeddingSyncTests
 
         public Task<IReadOnlyList<НоменклатураВекторDto>> GetWithVectorAsync() =>
             Task.FromResult(WithVector);
+
+        public Task<(int Total, int WithVector)> GetVectorStatsAsync() =>
+            Task.FromResult((0, 0));
 
         public Task<IReadOnlyList<НоменклатураQuickDto>> QuickSearchAsync(
             string query, int limit) => Task.FromResult(QuickRows);

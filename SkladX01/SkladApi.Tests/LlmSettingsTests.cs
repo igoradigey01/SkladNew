@@ -17,8 +17,11 @@ public class LlmSettingsTests
         Assert.True(settings.Local.Enabled);
         Assert.Equal("http://10.42.0.100:11434", settings.Local.BaseUrl);
         Assert.Equal("gemma4:e4b", settings.Local.Model);
-        Assert.Equal("nomic-embed-text", settings.Local.EmbeddingModel);
         Assert.Equal(90, settings.Local.TimeoutSeconds);
+        Assert.True(settings.Embeddings.Enabled);
+        Assert.Equal("http://bge-m3:11434", settings.Embeddings.BaseUrl);
+        Assert.Equal("bge-m3", settings.Embeddings.Model);
+        Assert.Equal(1024, settings.Embeddings.Dimensions);
         Assert.True(settings.Cloud.Enabled);
         Assert.Equal("https://api.deepseek.com", settings.Cloud.BaseUrl);
         Assert.True(settings.Cloud.HasApiKey);
@@ -36,8 +39,15 @@ public class LlmSettingsTests
                 Enabled = false,
                 BaseUrl = " http://localhost:11434 ",
                 Model = " qwen2.5 ",
-                EmbeddingModel = "nomic-embed-text",
                 TimeoutSeconds = 30,
+            },
+            Embeddings = new LlmEmbeddingsUpdateDto
+            {
+                Enabled = true,
+                BaseUrl = " http://bge-m3:11434 ",
+                Model = " bge-m3 ",
+                TimeoutSeconds = 20,
+                Dimensions = 1024,
             },
             Cloud = new LlmCloudUpdateDto
             {
@@ -55,6 +65,11 @@ public class LlmSettingsTests
         Assert.Equal("http://localhost:11434", settings.Local.BaseUrl);
         Assert.Equal("qwen2.5", settings.Local.Model);
         Assert.Equal(30, settings.Local.TimeoutSeconds);
+        Assert.True(settings.Embeddings.Enabled);
+        Assert.Equal("http://bge-m3:11434", settings.Embeddings.BaseUrl);
+        Assert.Equal("bge-m3", settings.Embeddings.Model);
+        Assert.Equal(20, settings.Embeddings.TimeoutSeconds);
+        Assert.Equal(1024, settings.Embeddings.Dimensions);
         Assert.False(settings.Cloud.Enabled);
         Assert.Equal(20, settings.Cloud.TimeoutSeconds);
 
@@ -111,6 +126,7 @@ public class LlmSettingsTests
         var errors = LlmSettingsValidator.Validate(new LlmSettingsUpdateDto
         {
             Local = ValidLocal(),
+            Embeddings = ValidEmbeddings(),
             Cloud = ValidCloud(apiKey: null),
         });
 
@@ -127,7 +143,6 @@ public class LlmSettingsTests
                 Enabled = true,
                 BaseUrl = "10.42.0.100",
                 Model = " ",
-                EmbeddingModel = " ",
                 TimeoutSeconds = 1,
             },
             Cloud = new LlmCloudUpdateDto
@@ -147,6 +162,27 @@ public class LlmSettingsTests
     }
 
     [Fact]
+    public void Validator_rejects_bad_embeddings_block()
+    {
+        var errors = LlmSettingsValidator.Validate(new LlmSettingsUpdateDto
+        {
+            Embeddings = new LlmEmbeddingsUpdateDto
+            {
+                Enabled = true,
+                BaseUrl = "bge-m3:11434",
+                Model = " ",
+                TimeoutSeconds = 1,
+                Dimensions = 8,
+            },
+        });
+
+        Assert.Contains(errors, error => error.Contains("Эмбеддинги: адрес"));
+        Assert.Contains(errors, error => error.Contains("Эмбеддинги: укажите модель"));
+        Assert.Contains(errors, error => error.Contains("Эмбеддинги: таймаут"));
+        Assert.Contains(errors, error => error.Contains("размерность"));
+    }
+
+    [Fact]
     public void Validator_allows_empty_values_when_disabled()
     {
         var errors = LlmSettingsValidator.Validate(new LlmSettingsUpdateDto
@@ -156,8 +192,15 @@ public class LlmSettingsTests
                 Enabled = false,
                 BaseUrl = string.Empty,
                 Model = string.Empty,
-                EmbeddingModel = string.Empty,
                 TimeoutSeconds = 30,
+            },
+            Embeddings = new LlmEmbeddingsUpdateDto
+            {
+                Enabled = false,
+                BaseUrl = string.Empty,
+                Model = string.Empty,
+                TimeoutSeconds = 30,
+                Dimensions = 1024,
             },
             Cloud = new LlmCloudUpdateDto
             {
@@ -176,8 +219,16 @@ public class LlmSettingsTests
         Enabled = true,
         BaseUrl = "http://10.42.0.100:11434",
         Model = "gemma4:e4b",
-        EmbeddingModel = "nomic-embed-text",
         TimeoutSeconds = 90,
+    };
+
+    private static LlmEmbeddingsUpdateDto ValidEmbeddings() => new()
+    {
+        Enabled = true,
+        BaseUrl = "http://bge-m3:11434",
+        Model = "bge-m3",
+        TimeoutSeconds = 30,
+        Dimensions = 1024,
     };
 
     private static LlmCloudUpdateDto ValidCloud(string? apiKey) => new()
@@ -197,8 +248,14 @@ public class LlmSettingsTests
                 "Enabled": true,
                 "BaseUrl": "http://10.42.0.100:11434",
                 "Model": "gemma4:e4b",
-                "EmbeddingModel": "nomic-embed-text",
                 "TimeoutSeconds": 90
+              },
+              "Embedding": {
+                "Enabled": true,
+                "BaseUrl": "http://bge-m3:11434",
+                "Model": "bge-m3",
+                "TimeoutSeconds": 30,
+                "Dimensions": 1024
               },
               "DeepSeek": {
                 "Enabled": true,

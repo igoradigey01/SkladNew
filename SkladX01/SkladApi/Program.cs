@@ -53,6 +53,8 @@ builder.Services.Configure<DeepSeekSettings>(
     builder.Configuration.GetSection(DeepSeekSettings.SectionName));
 builder.Services.Configure<OllamaSettings>(
     builder.Configuration.GetSection(OllamaSettings.SectionName));
+builder.Services.Configure<EmbeddingSettings>(
+    builder.Configuration.GetSection(EmbeddingSettings.SectionName));
 builder.Services.Configure<AiRouterSettings>(
     builder.Configuration.GetSection(AiRouterSettings.SectionName));
 builder.Services.Configure<EmbeddingBackfillSettings>(
@@ -166,8 +168,34 @@ builder.Services.AddScoped<IAuditService, AuditService>();
 builder.Services.AddSingleton<ILlmSettingsStore, LlmSettingsStore>();
 builder.Services.AddSingleton<LlmStatusService>();
 
-builder.Services.AddHttpClient<OllamaEmbeddingService>();
+builder.Services.AddHttpClient<OllamaEmbeddingService>((services, client) =>
+{
+    var embeddings = services
+        .GetRequiredService<IOptionsMonitor<EmbeddingSettings>>().CurrentValue;
+
+    if (Uri.TryCreate(embeddings.BaseUrl, UriKind.Absolute, out var baseUri))
+    {
+        client.BaseAddress = baseUri;
+    }
+
+    client.Timeout = TimeSpan.FromSeconds(Math.Clamp(embeddings.TimeoutSeconds, 5, 300));
+});
 builder.Services.AddTransient<IEmbeddingService, SwitchableEmbeddingService>();
+
+builder.Services.AddHttpClient<EmbeddingsHealthProbe>((services, client) =>
+{
+    var embeddings = services
+        .GetRequiredService<IOptionsMonitor<EmbeddingSettings>>().CurrentValue;
+
+    if (Uri.TryCreate(embeddings.BaseUrl, UriKind.Absolute, out var baseUri))
+    {
+        client.BaseAddress = baseUri;
+    }
+
+    client.Timeout = TimeSpan.FromMilliseconds(600);
+});
+
+builder.Services.AddTransient<IEmbeddingsHealthProbe, SwitchableEmbeddingsHealthProbe>();
 
 builder.Services.AddHttpClient("ollama", (services, client) =>
 {
@@ -274,14 +302,22 @@ static void WarnIfWhisperMissing(WebApplication app)
 static void LogLlmMode(WebApplication app)
 {
     var local = app.Configuration.GetSection(OllamaSettings.SectionName);
+    var embeddings = app.Configuration
+        .GetSection(EmbeddingSettings.SectionName)
+        .Get<EmbeddingSettings>() ?? new EmbeddingSettings();
     var cloud = app.Configuration.GetSection(DeepSeekSettings.SectionName);
 
     app.Logger.LogInformation(
-        "LLM: Ollama={LocalEnabled} ({LocalUrl}), облако={CloudEnabled} ({CloudUrl}). " +
+        "LLM: Ollama={LocalEnabled} ({LocalUrl}), облако={CloudEnabled} ({CloudUrl}), " +
+        "эмбеддинги={EmbeddingsEnabled} ({EmbeddingsUrl}, {EmbeddingsModel}, {Dimensions}D). " +
         "Настройки из админки хранятся в {File} и применяются без перезапуска.",
         local.GetValue<bool>(nameof(OllamaSettings.Enabled)),
         local[nameof(OllamaSettings.BaseUrl)],
         cloud.GetValue<bool>(nameof(DeepSeekSettings.Enabled)),
         cloud[nameof(DeepSeekSettings.BaseUrl)],
+        embeddings.Enabled,
+        embeddings.BaseUrl,
+        embeddings.Model,
+        embeddings.Dimensions,
         LlmSettingsStore.FileName);
 }

@@ -1,8 +1,8 @@
 namespace SkladApi.Services;
 
 /// <summary>
-/// Кодирование float-векторов в байты для колонки varbinary(3072) и косинусное сходство.
-/// nomic-embed-text = 768 float × 4 байта = 3072 байта.
+/// Кодирование float-векторов в байты для колонки varbinary(4096) и косинусное сходство.
+/// bge-m3 = 1024 float × 4 байта = 4096 байт.
 /// </summary>
 public static class VectorMath
 {

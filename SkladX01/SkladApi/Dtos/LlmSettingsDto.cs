@@ -5,6 +5,8 @@ public sealed class LlmSettingsDto
 {
     public OllamaConfigDto Local { get; init; } = new();
 
+    public EmbeddingsConfigDto Embeddings { get; init; } = new();
+
     public CloudConfigDto Cloud { get; init; } = new();
 }
 
@@ -17,9 +19,21 @@ public sealed class OllamaConfigDto
 
     public string Model { get; init; } = string.Empty;
 
-    public string EmbeddingModel { get; init; } = string.Empty;
+    public int TimeoutSeconds { get; init; }
+}
+
+/// <summary>Сервис эмбеддингов (отдельный узел Ollama, bge-m3).</summary>
+public sealed class EmbeddingsConfigDto
+{
+    public bool Enabled { get; init; }
+
+    public string BaseUrl { get; init; } = string.Empty;
+
+    public string Model { get; init; } = string.Empty;
 
     public int TimeoutSeconds { get; init; }
+
+    public int Dimensions { get; init; }
 }
 
 /// <summary>Облачная модель / интернет. ApiKey наружу не отдаётся — только флаг.</summary>
@@ -41,6 +55,8 @@ public sealed class LlmSettingsUpdateDto
 {
     public LlmLocalUpdateDto? Local { get; init; }
 
+    public LlmEmbeddingsUpdateDto? Embeddings { get; init; }
+
     public LlmCloudUpdateDto? Cloud { get; init; }
 }
 
@@ -52,9 +68,20 @@ public sealed class LlmLocalUpdateDto
 
     public string Model { get; init; } = string.Empty;
 
-    public string EmbeddingModel { get; init; } = string.Empty;
+    public int TimeoutSeconds { get; init; }
+}
+
+public sealed class LlmEmbeddingsUpdateDto
+{
+    public bool Enabled { get; init; }
+
+    public string BaseUrl { get; init; } = string.Empty;
+
+    public string Model { get; init; } = string.Empty;
 
     public int TimeoutSeconds { get; init; }
+
+    public int Dimensions { get; init; }
 }
 
 public sealed class LlmCloudUpdateDto

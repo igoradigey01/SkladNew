@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Options;
 using SkladApi.Dtos;
 using SkladApi.Repositories;
 using SkladApi.Services;
@@ -82,11 +83,11 @@ public class NomenclatureController : ControllerBase
         }
         catch (HttpRequestException exception)
         {
-            _logger.LogError(exception, "Ollama embeddings недоступна");
+            _logger.LogError(exception, "Сервис эмбеддингов недоступен");
 
             return StatusCode(
                 StatusCodes.Status502BadGateway,
-                new { error = "Сервис эмбеддингов недоступен. Проверьте настройки локальной модели." });
+                new { error = "Сервис эмбеддингов недоступен. Проверьте настройки блока «Эмбеддинги»." });
         }
 
         var rows = await _номенклатура.GetWithVectorAsync();
@@ -184,7 +185,7 @@ public class NomenclatureController : ControllerBase
         {
             return StatusCode(
                 StatusCodes.Status503ServiceUnavailable,
-                new { error = DisabledAiMessages.LocalModel });
+                new { error = DisabledAiMessages.Embeddings });
         }
 
         await _номенклатура.EnsureVectorColumnAsync();
@@ -213,7 +214,29 @@ public class NomenclatureController : ControllerBase
             }
         }
 
-        return Ok(new { pending = pending.Count, updated, failed });
+        return Ok(new { pending = pending.Count, updated, failed, dimensions = _embeddings.Dimensions });
+    }
+
+    /// <summary>Состояние сервиса эмбеддингов: узел, размерность, покрытие векторами.</summary>
+    [HttpGet("embeddings/status")]
+    public async Task<ActionResult<EmbeddingsStatusDto>> EmbeddingsStatus(
+        [FromServices] IEmbeddingsHealthProbe embeddingsProbe,
+        [FromServices] IOptionsMonitor<EmbeddingSettings> embeddingSettings,
+        CancellationToken cancellationToken)
+    {
+        var settings = embeddingSettings.CurrentValue;
+        var available = await embeddingsProbe.IsAliveAsync(cancellationToken);
+        var (total, withVector) = await _номенклатура.GetVectorStatsAsync();
+
+        return Ok(new EmbeddingsStatusDto(
+            settings.Enabled,
+            settings.BaseUrl,
+            settings.Model,
+            settings.Dimensions,
+            available,
+            total,
+            withVector,
+            total - withVector));
     }
 
     /// <summary>

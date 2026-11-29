@@ -51,6 +51,9 @@ public sealed class LlmSettingsStore : ILlmSettingsStore
         var local = _configuration
             .GetSection(OllamaSettings.SectionName)
             .Get<OllamaSettings>() ?? new OllamaSettings();
+        var embeddings = _configuration
+            .GetSection(EmbeddingSettings.SectionName)
+            .Get<EmbeddingSettings>() ?? new EmbeddingSettings();
         var cloud = _configuration
             .GetSection(DeepSeekSettings.SectionName)
             .Get<DeepSeekSettings>() ?? new DeepSeekSettings();
@@ -62,8 +65,15 @@ public sealed class LlmSettingsStore : ILlmSettingsStore
                 Enabled = local.Enabled,
                 BaseUrl = local.BaseUrl ?? string.Empty,
                 Model = local.Model ?? string.Empty,
-                EmbeddingModel = local.EmbeddingModel ?? string.Empty,
                 TimeoutSeconds = local.TimeoutSeconds,
+            },
+            Embeddings = new EmbeddingsConfigDto
+            {
+                Enabled = embeddings.Enabled,
+                BaseUrl = embeddings.BaseUrl ?? string.Empty,
+                Model = embeddings.Model ?? string.Empty,
+                TimeoutSeconds = embeddings.TimeoutSeconds,
+                Dimensions = embeddings.Dimensions,
             },
             Cloud = new CloudConfigDto
             {
@@ -92,9 +102,19 @@ public sealed class LlmSettingsStore : ILlmSettingsStore
                 section["Enabled"] = local.Enabled;
                 section["BaseUrl"] = (local.BaseUrl ?? string.Empty).Trim();
                 section["Model"] = (local.Model ?? string.Empty).Trim();
-                section["EmbeddingModel"] = (local.EmbeddingModel ?? string.Empty).Trim();
                 section["TimeoutSeconds"] = local.TimeoutSeconds;
                 root[OllamaSettings.SectionName] = section;
+            }
+
+            if (update.Embeddings is { } embeddings)
+            {
+                var section = root[EmbeddingSettings.SectionName] as JsonObject ?? new JsonObject();
+                section["Enabled"] = embeddings.Enabled;
+                section["BaseUrl"] = (embeddings.BaseUrl ?? string.Empty).Trim();
+                section["Model"] = (embeddings.Model ?? string.Empty).Trim();
+                section["TimeoutSeconds"] = embeddings.TimeoutSeconds;
+                section["Dimensions"] = embeddings.Dimensions;
+                root[EmbeddingSettings.SectionName] = section;
             }
 
             if (update.Cloud is { } cloud)

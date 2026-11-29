@@ -92,8 +92,8 @@ python3 /mnt/developer/VS_Prodject/my_Sclad_v1/SkladNew/scripts/bench-voice.py
 ## Офлайн-режим и локальная модель (Ollama)
 
 Приложение умеет работать без интернета и без узла Ollama на `ks34`:
-SQL Server и Whisper локальные, а распознавание накладных и векторный поиск
-номенклатуры отключаются одним флагом.
+SQL Server и Whisper локальные, а распознавание накладных отключается одним флагом.
+Векторный поиск номенклатуры живёт отдельно — на своём узле эмбеддингов.
 
 Конфигурация Ollama лежит в `appsettings.json` (секция `Ollama`) и читается
 через `IOptionsMonitor<OllamaSettings>`:
@@ -103,21 +103,16 @@ SQL Server и Whisper локальные, а распознавание накл
   "Enabled": true,
   "BaseUrl": "http://10.42.0.100:11434",
   "Model": "gemma4:e4b",
-  "TimeoutSeconds": 90,
-  "EmbeddingModel": "nomic-embed-text"
+  "TimeoutSeconds": 90
 }
 ```
 
-`Ollama:Enabled` — единственный переключатель. При `false`:
+`Ollama:Enabled` — переключатель **генерации**. При `false`:
 
-- фасады `SwitchableLocalAiProvider`, `SwitchableLocalNodeHealthProbe`,
-  `SwitchableEmbeddingService` не вызывают Ollama и не ходят в сеть;
-- фоновый `EmbeddingBackfillService` пропускает циклы;
+- фасады `SwitchableLocalAiProvider` и `SwitchableLocalNodeHealthProbe`
+  не вызывают Ollama и не ходят в сеть;
 - `POST /api/recognition/parse` и `POST /api/invoice/parse-voice` сразу
-  отвечают `503` с понятным текстом;
-- `GET /api/nomenclature/candidates` и `GET /api/nomenclature/search`
-  прозрачно переходят на лексический поиск (LIKE + Левенштейн);
-- поиск клиента по продиктованному тексту идёт по исходному тексту.
+  отвечают `503` с понятным текстом.
 
 Клиенты, поставщики, склад, документы, деньги и аудит работают как обычно.
 
@@ -137,6 +132,43 @@ dotnet user-secrets set "Ollama:BaseUrl" "http://10.42.0.100:11434"
 
 Облачный fallback DeepSeek тоже требует интернета, поэтому по умолчанию
 выключен (`DeepSeek:Enabled = false`), включается вместе с `DeepSeek:ApiKey`.
+
+### Эмбеддинги (отдельный узел, bge-m3)
+
+Эмбеддинги вынесены в отдельную секцию `Embedding` и отдельный узел Ollama:
+
+```json
+"Embedding": {
+  "Enabled": true,
+  "BaseUrl": "http://bge-m3:11434",
+  "Model": "bge-m3",
+  "TimeoutSeconds": 30,
+  "Dimensions": 1024
+}
+```
+
+Имя секции — **`Embedding`** (единственное число), как в
+`appsettings.Production.json` клиента. `Enabled` и `TimeoutSeconds` можно не
+задавать: по умолчанию `true` и `30`.
+
+Они **не зависят от `Ollama:Enabled`**: выключение локальной генерации не
+отключает векторный поиск. При `Embedding:Enabled=false` фасад
+`SwitchableEmbeddingService` не ходит в сеть, а `GET /api/nomenclature/search`
+и `/candidates` прозрачно уходят в лексический fallback (LIKE + Левенштейн);
+фоновый `EmbeddingBackfillService` пропускает циклы.
+
+Модель `bge-m3` даёт вектор из 1024 чисел (`varbinary(4096)`). При смене модели
+или размерности старые векторы перестают попадать в выборку
+(`DATALENGTH <> Embedding:Dimensions × 4`) и пересобираются кнопкой
+«Пересобрать векторы» в админке (`POST /api/nomenclature/embeddings/rebuild`)
+или фоном. Состояние узла и покрытие — `GET /api/nomenclature/embeddings/status`.
+
+**Деплой.** Узел `bge-m3` (контейнер `bge-m3`, `shop-network`) поднимается файлом
+`SkladApi/docker-compose.bge.yml`; модель уже лежит в томе `SkladApi/ollama_bge_data`,
+`ollama pull` после обычного перезапуска не нужен. Контейнер API должен быть
+подключён к `shop-network` (`networks: [default, shop-network]`), иначе имя
+`bge-m3` не резолвится; из хоста узел доступен как `http://127.0.0.1:11434`
+(порт опубликован только на loopback).
 
 Таймауты генерации берутся из настроек: у Ollama — `AddTimeout(TimeoutSeconds)`,
 у DeepSeek — попытка `TimeoutSeconds`, весь запрос с учётом одного ретрая —
@@ -360,11 +392,21 @@ GET/PUT /api/llm/...                                   см. «Управлен�
 - Качество `candidates` зависит от заполненной колонки `[Вектор]`
   (`POST /api/nomenclature/embeddings/rebuild`); новые позиции получают вектор
   в `Create` и добираются `EmbeddingBackfillService`.
+- Размерность вектора задаётся `Embedding:Dimensions` и должна совпадать с
+  моделью (`bge-m3` = 1024). `OllamaEmbeddingService` проверяет длину ответа и
+  падает с понятной ошибкой, если модель вернула другое число измерений.
+  При смене модели — пересобрать векторы кнопкой в админке или дождаться
+  `EmbeddingBackfillService`: старые векторы отсекаются по `DATALENGTH`.
+- Колонка `[Вектор]` — `varbinary(4096)` (1024 float × 4 байта). Расширение до
+  большего размера безопасно: `ALTER COLUMN` не теряет данные, скрипт —
+  `db/sklad_v4_1/alter-nomenclature-vector.sql`.
 
 **Коды ошибок**
 
 - Локальная модель недоступна → `502` (не 500). Модель выключена
   (`Ollama:Enabled=false`) → `503` с понятным текстом.
+- Узел эмбеддингов недоступен → `502`, сервис эмбеддингов выключен
+  (`Embedding:Enabled=false`) → `503`.
 
 ## Чего в проекте нет
 

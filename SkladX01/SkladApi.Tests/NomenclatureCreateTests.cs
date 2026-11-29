@@ -200,6 +200,9 @@ public class NomenclatureCreateTests
         public Task<IReadOnlyList<НоменклатураВекторDto>> GetWithVectorAsync() =>
             Task.FromResult<IReadOnlyList<НоменклатураВекторDto>>([]);
 
+        public Task<(int Total, int WithVector)> GetVectorStatsAsync() =>
+            Task.FromResult((0, 0));
+
         public Task UpdateVectorAsync(int id, byte[] vector) => Task.CompletedTask;
 
         public Task<IReadOnlyList<НоменклатураQuickDto>> QuickSearchAsync(

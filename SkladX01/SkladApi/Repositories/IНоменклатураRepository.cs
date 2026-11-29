@@ -15,6 +15,9 @@ public interface IНоменклатураRepository
     /// <summary>Активные позиции с сохранённым вектором.</summary>
     Task<IReadOnlyList<НоменклатураВекторDto>> GetWithVectorAsync();
 
+    /// <summary>Сколько активных позиций имеют вектор ожидаемого размера.</summary>
+    Task<(int Total, int WithVector)> GetVectorStatsAsync();
+
     Task UpdateVectorAsync(int id, byte[] vector);
 
     /// <summary>Быстрый поиск по Код/Артикул/Название для ввода в документ.</summary>

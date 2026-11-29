@@ -10,7 +10,7 @@ public static class DisabledAiMessages
         "Локальная модель отключена (Ollama:Enabled=false).";
 
     public const string Embeddings =
-        "Семантический поиск отключён (Ollama:Enabled=false) — используется обычный поиск.";
+        "Семантический поиск отключён (Embedding:Enabled=false) — используется обычный поиск.";
 }
 
 /// <summary>
@@ -64,21 +64,24 @@ public sealed class SwitchableLocalNodeHealthProbe : ILocalNodeHealthProbe
 /// <summary>
 /// Фасад эмбеддингов: <see cref="IsAvailable"/> отражает живую настройку, чтобы
 /// контроллеры прозрачно уходили в лексический поиск без сетевых таймаутов.
+/// Зависит только от секции <c>Embeddings</c>, а не от флага локальной генерации.
 /// </summary>
 public sealed class SwitchableEmbeddingService : IEmbeddingService
 {
     private readonly OllamaEmbeddingService _inner;
-    private readonly IOptionsMonitor<OllamaSettings> _settings;
+    private readonly IOptionsMonitor<EmbeddingSettings> _settings;
 
     public SwitchableEmbeddingService(
         OllamaEmbeddingService inner,
-        IOptionsMonitor<OllamaSettings> settings)
+        IOptionsMonitor<EmbeddingSettings> settings)
     {
         _inner = inner;
         _settings = settings;
     }
 
     public bool IsAvailable => _settings.CurrentValue.IsConfigured;
+
+    public int Dimensions => _settings.CurrentValue.Dimensions;
 
     public Task<float[]> GetEmbeddingAsync(
         string text,
@@ -93,4 +96,24 @@ public sealed class SwitchableEmbeddingService : IEmbeddingService
         IsAvailable
             ? _inner.GetEmbeddingsAsync(texts, cancellationToken)
             : throw new AiFeaturesDisabledException(DisabledAiMessages.Embeddings);
+}
+
+/// <summary>Фасад зонда эмбеддингов: при Enabled=false сеть не трогаем.</summary>
+public sealed class SwitchableEmbeddingsHealthProbe : IEmbeddingsHealthProbe
+{
+    private readonly EmbeddingsHealthProbe _inner;
+    private readonly IOptionsMonitor<EmbeddingSettings> _settings;
+
+    public SwitchableEmbeddingsHealthProbe(
+        EmbeddingsHealthProbe inner,
+        IOptionsMonitor<EmbeddingSettings> settings)
+    {
+        _inner = inner;
+        _settings = settings;
+    }
+
+    public Task<bool> IsAliveAsync(CancellationToken cancellationToken) =>
+        _settings.CurrentValue.IsConfigured
+            ? _inner.IsAliveAsync(cancellationToken)
+            : Task.FromResult(false);
 }

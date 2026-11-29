@@ -21,19 +21,34 @@ public static class LlmSettingsValidator
                 errors.Add("Локальная модель: укажите модель.");
             }
 
-            if (local.Enabled && string.IsNullOrWhiteSpace(local.EmbeddingModel))
-            {
-                errors.Add("Локальная модель: укажите модель эмбеддингов.");
-            }
-
-            if ((local.Model ?? string.Empty).Trim().Length > MaxModelLength
-                || (local.EmbeddingModel ?? string.Empty).Trim().Length > MaxModelLength)
+            if ((local.Model ?? string.Empty).Trim().Length > MaxModelLength)
             {
                 errors.Add($"Локальная модель: название модели длиннее {MaxModelLength} символов.");
             }
 
             errors.AddRange(ValidateUrl("Локальная модель", local.BaseUrl, local.Enabled));
             errors.AddRange(ValidateTimeout("Локальная модель", local.TimeoutSeconds));
+        }
+
+        if (request.Embeddings is { } embeddings)
+        {
+            if (embeddings.Enabled && string.IsNullOrWhiteSpace(embeddings.Model))
+            {
+                errors.Add("Эмбеддинги: укажите модель.");
+            }
+
+            if ((embeddings.Model ?? string.Empty).Trim().Length > MaxModelLength)
+            {
+                errors.Add($"Эмбеддинги: название модели длиннее {MaxModelLength} символов.");
+            }
+
+            errors.AddRange(ValidateUrl("Эмбеддинги", embeddings.BaseUrl, embeddings.Enabled));
+            errors.AddRange(ValidateTimeout("Эмбеддинги", embeddings.TimeoutSeconds));
+
+            if (embeddings.Dimensions is < 256 or > 2000)
+            {
+                errors.Add("Эмбеддинги: размерность должна быть от 256 до 2000.");
+            }
         }
 
         if (request.Cloud is { } cloud)

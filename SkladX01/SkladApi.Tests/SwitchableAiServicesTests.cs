@@ -22,6 +22,22 @@ public class SwitchableAiServicesTests
         Model = "test",
     };
 
+    private static readonly EmbeddingSettings EmbeddingsOn = new()
+    {
+        Enabled = true,
+        BaseUrl = "http://bge-m3:11434",
+        Model = "bge-m3",
+        Dimensions = 3,
+    };
+
+    private static readonly EmbeddingSettings EmbeddingsOff = new()
+    {
+        Enabled = false,
+        BaseUrl = "http://bge-m3:11434",
+        Model = "bge-m3",
+        Dimensions = 3,
+    };
+
     [Fact]
     public void Ollama_is_enabled_by_default()
     {
@@ -99,9 +115,9 @@ public class SwitchableAiServicesTests
     {
         var handler = new NoNetworkHandler();
         var inner = new OllamaEmbeddingService(
-            new HttpClient(handler), TestOptions.Monitor(Disabled));
+            new HttpClient(handler), TestOptions.Monitor(EmbeddingsOff));
         IEmbeddingService facade = new SwitchableEmbeddingService(
-            inner, TestOptions.Monitor(Disabled));
+            inner, TestOptions.Monitor(EmbeddingsOff));
 
         Assert.False(facade.IsAvailable);
 
@@ -118,9 +134,9 @@ public class SwitchableAiServicesTests
     {
         var handler = new StubHandler("""{"embeddings":[[1,2,3]]}""");
         var inner = new OllamaEmbeddingService(
-            new HttpClient(handler), TestOptions.Monitor(Enabled));
+            new HttpClient(handler), TestOptions.Monitor(EmbeddingsOn));
         IEmbeddingService facade = new SwitchableEmbeddingService(
-            inner, TestOptions.Monitor(Enabled));
+            inner, TestOptions.Monitor(EmbeddingsOn));
 
         var vector = await facade.GetEmbeddingAsync("плёнка", default);
 
