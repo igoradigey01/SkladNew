@@ -116,6 +116,29 @@ public class MultimodalRecognitionTests
     }
 
     [Fact]
+    public async Task Treats_null_quantity_as_zero()
+    {
+        var content = """
+            {
+              "document_number": null, "document_date": null, "supplier_name": null,
+              "items": [
+                { "name": "мдф шлифованный", "unit": null, "qty_doc": null,
+                  "qty_fact": null, "is_extra": false }
+              ]
+            }
+            """;
+
+        var service = CreateService(ChatResponse(content), out _, out _);
+
+        var document = await service.RecognizeInvoiceAsync(
+            null, null, "мдф шлифованный", CancellationToken.None);
+
+        var item = Assert.Single(document.Items);
+        Assert.Equal(0, item.QtyDoc);
+        Assert.Equal(0, item.QtyFact);
+    }
+
+    [Fact]
     public async Task Sends_schema_system_prompt_and_voice_context()
     {
         var service = CreateService(ChatResponse(EmptyDocument()), out var request, out var transcriber);

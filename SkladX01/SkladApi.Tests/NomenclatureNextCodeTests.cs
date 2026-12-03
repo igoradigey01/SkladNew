@@ -68,6 +68,10 @@ public class NomenclatureNextCodeTests
             string query, int limit) =>
             Task.FromResult<IReadOnlyList<НоменклатураQuickDto>>([]);
 
+        public Task<IReadOnlyList<НоменклатураQuickDto>> QuickSearchAnyAsync(
+            IReadOnlyList<string> terms, int limit) =>
+            Task.FromResult<IReadOnlyList<НоменклатураQuickDto>>([]);
+
         public Task<string> GetNextCodeAsync() => Task.FromResult(nextCode);
 
         public Task<НоменклатураReferencesDto> GetReferencesAsync() =>

@@ -209,6 +209,10 @@ public class NomenclatureCreateTests
             string query, int limit) =>
             Task.FromResult<IReadOnlyList<НоменклатураQuickDto>>([]);
 
+        public Task<IReadOnlyList<НоменклатураQuickDto>> QuickSearchAnyAsync(
+            IReadOnlyList<string> terms, int limit) =>
+            Task.FromResult<IReadOnlyList<НоменклатураQuickDto>>([]);
+
         public Task<string> GetNextCodeAsync() => Task.FromResult("НМ-0042");
 
         public Task<НоменклатураReferencesDto> GetReferencesAsync() =>

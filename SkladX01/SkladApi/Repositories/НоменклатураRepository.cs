@@ -168,6 +168,60 @@ public class НоменклатураRepository : IНоменклатураRepos
         return rows.ToList();
     }
 
+    /// <summary>
+    /// Поиск по каждому слову отдельно: распознанная строка «Шайба цинк 10
+    /// ГОСТ 11371-78» не находится целиком, но находится по «шайб» и «цинк».
+    /// «ё» в названии приравнивается к «е», чтобы «плен» находил «Плёнка».
+    /// </summary>
+    public async Task<IReadOnlyList<НоменклатураQuickDto>> QuickSearchAnyAsync(
+        IReadOnlyList<string> terms, int limit)
+    {
+        if (terms.Count == 0)
+        {
+            return [];
+        }
+
+        const string sql = """
+            SELECT TOP (@limit)
+                   n.[Id]              AS Id,
+                   n.[Код]             AS Код,
+                   n.[Артикул]         AS Артикул,
+                   n.[Название]        AS Название,
+                   e.[Сокращение]      AS ЕдИзм,
+                   n.[ЦенаЗакупочная]  AS ЦенаЗакупочная,
+                   n.[ЦенаПродажная]   AS ЦенаПродажная
+            FROM dbo.[Номенклатура] AS n
+            JOIN dbo.[ЕдИзмерения] AS e ON e.[Id] = n.[БазоваяЕдИзмId]
+            WHERE n.[Активен] = 1
+              AND (n.[Код] LIKE @contains ESCAPE '\'
+                   OR n.[Артикул] LIKE @contains ESCAPE '\'
+                   OR REPLACE(REPLACE(n.[Название], 'ё', 'е'), 'Ё', 'Е')
+                      LIKE @contains ESCAPE '\')
+            ORDER BY n.[Название]
+            """;
+
+        var found = new Dictionary<int, НоменклатураQuickDto>();
+        var perTerm = Math.Clamp(limit * 10, 20, 100);
+
+        await using var connection = new SqlConnection(_connectionString);
+
+        foreach (var term in terms.Take(8))
+        {
+            var rows = await connection.QueryAsync<НоменклатураQuickDto>(sql, new
+            {
+                limit = perTerm,
+                contains = $"%{EscapeLike(term)}%",
+            });
+
+            foreach (var row in rows)
+            {
+                found.TryAdd(row.Id, row);
+            }
+        }
+
+        return found.Values.ToList();
+    }
+
     public async Task<string> GetNextCodeAsync()
     {
         const string sql = """

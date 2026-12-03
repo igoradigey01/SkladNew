@@ -111,8 +111,9 @@ SQL Server и Whisper локальные, а распознавание накл
 
 - фасады `SwitchableLocalAiProvider` и `SwitchableLocalNodeHealthProbe`
   не вызывают Ollama и не ходят в сеть;
-- `POST /api/recognition/parse` и `POST /api/invoice/parse-voice` сразу
-  отвечают `503` с понятным текстом.
+- `POST /api/recognition/parse` отвечает `503`, только если выключены **и**
+  локальная, и облачная модель; при выключенной локальной запрос уходит в
+  DeepSeek.
 
 Клиенты, поставщики, склад, документы, деньги и аудит работают как обычно.
 
@@ -152,10 +153,13 @@ dotnet user-secrets set "Ollama:BaseUrl" "http://10.42.0.100:11434"
 задавать: по умолчанию `true` и `30`.
 
 Они **не зависят от `Ollama:Enabled`**: выключение локальной генерации не
-отключает векторный поиск. При `Embedding:Enabled=false` фасад
-`SwitchableEmbeddingService` не ходит в сеть, а `GET /api/nomenclature/search`
-и `/candidates` прозрачно уходят в лексический fallback (LIKE + Левенштейн);
-фоновый `EmbeddingBackfillService` пропускает циклы.
+отключает векторный поиск. При `Embedding:Enabled=false` или недоступном узле
+фасад `SwitchableEmbeddingService` не ходит в сеть, а `GET /api/nomenclature/search`
+и `/candidates` прозрачно уходят в лексический fallback: сначала поиск по всей
+фразе, затем по отдельным словам (`шайба`, `цинк`, `10`), ранжирование —
+Левенштейн + доля найденных слов. Поэтому строка из накладной («Шайба цинк 10
+ГОСТ 11371-78») всё равно получает варианты, а не пустой селект. Фоновый
+`EmbeddingBackfillService` при этом пропускает циклы.
 
 Модель `bge-m3` даёт вектор из 1024 чисел (`varbinary(4096)`). При смене модели
 или размерности старые векторы перестают попадать в выборку
@@ -175,6 +179,13 @@ dotnet user-secrets set "Ollama:BaseUrl" "http://10.42.0.100:11434"
 Модель `bge-m3` уже загружена в том, `ollama pull` после обычного перезапуска не
 нужен. Из хоста узел доступен как `http://127.0.0.1:11434`, из контейнеров —
 `http://bge-m3:11434` (контейнер API должен быть в `shop-network`).
+
+**Важно для dev:** `llm-settings.json` имеет приоритет над переменными окружения.
+Если SkladApi запущен на хосте (`dotnet run`), в `Embedding:BaseUrl` должен быть
+`http://127.0.0.1:11434` — имя `bge-m3` с хоста не резолвится. В `llm-settings.json`
+такой адрес и записан; после сохранения настроек из админки проверьте поле
+«Адрес узла эмбеддингов» — при `http://bge-m3:11434` на хосте `embeddings/status`
+покажет `nodeAvailable: false`, и кандидаты будут только лексическими.
 
 MS SQL: `sa` в строке подключения приложения не используется. Логины —
 `app_sklad01` (`db_owner` только в `Sklad_v4.1.1` и `Sklad_v1_HR`),
@@ -297,6 +308,7 @@ GET  /api/nomenclature?q=&limit=                       активная номе
 GET  /api/nomenclature/quick-search?q=&limit=          SQL LIKE, без Ollama
 GET  /api/nomenclature/references
 GET  /api/nomenclature/next-code                       следующий свободный код НМ-00042
+GET  /api/nomenclature/{id:int}/last-price?supplierId= последняя закупка: свой поставщик → любой → карточка
 GET  /api/nomenclature/kinds/{видId:int}/characteristics
 GET  /api/nomenclature/candidates?q=&limit=            косинус Ollama + Левенштейн
 POST /api/nomenclature/candidates/batch                кандидаты сразу для N позиций
@@ -314,13 +326,18 @@ GET  /api/references/{types|groups|kinds}
 ```text
 GET  /api/health
 GET  /api/audit/{entityType}/{entityId}?limit=50       invoice | payment | supplier-invoice | supplier-payment | llm
-POST /api/invoice/parse-voice                          { "rawText": "..." } → позиции + сопоставление
-POST /api/recognition/parse                             multipart: image + text (+ audio — устаревший канал)
+POST /api/recognition/parse                             multipart: image и/или text (+ audio — устаревший канал)
 POST /api/recognition/parse-async                       multipart: image + text + connectionId → 202 { jobId }; SignalR /hubs/parsing
 GET  /api/warehouses
 GET  /api/storefront/...
 GET/PUT /api/llm/...                                   см. «Управление LLM из админки»
 ```
+
+Текст с клавиатуры и фото разбирает один и тот же `POST /api/recognition/parse`
+(локальная модель → DeepSeek). Серверного сопоставления с номенклатурой нет:
+`productId` в ответе не приходит, страница сама подбирает кандидатов через
+`/api/nomenclature/candidates/batch`, товар подтверждает человек. Старый
+`POST /api/invoice/parse-voice` с авто-сопоставлением удалён.
 
 ## DTO и JSON
 
@@ -400,11 +417,19 @@ GET/PUT /api/llm/...                                   см. «Управлен�
   отбрасывается (иначе «гвозди 2,5х50» → «Гвозди 50»).
 - Числа извлекать регуляркой `\d+`: «4.2х75» → 4, 2, 75, а не 4275.
 - Модель путает размер с количеством («шайба 10, 100 штук» → qty=10) — лечится
-  few-shot примерами в промте, не кодом.
+  few-shot примерами в промте, не кодом. В JSON-режиме модель может вернуть
+  `null` вместо `qty_doc`/`qty_fact` (текст без числа) —
+  `RecognitionDocumentParser` считает это нулём, а страница подставляет
+  количество 1, чтобы строку можно было сохранить.
 - `candidates` — один запрос на позицию: 20 позиций = 20 вызовов Ollama и чтений
   таблицы векторов. Для накладной используйте `POST /candidates/batch`: один вызов
   эмбеддингов (`/api/embed` принимает массив) и одно чтение векторов на весь
-  документ; лимит — 100 позиций, пустые запросы отбрасываются.
+  документ; лимит — 100 позиций, пустые запросы отбрасываются. Фронт режет
+  документ на пачки по 100 строк, поэтому накладная крупнее лимита не теряет
+  кандидатов целиком.
+- Цена в приходе: распознанная из накладной не перезаписывается; если она 0 —
+  `GET /api/nomenclature/{id}/last-price` (свой поставщик → любой → карточка).
+  Возвраты (`Type = 6`), нулевые цены и количества не учитываются.
 - Качество `candidates` зависит от заполненной колонки `[Вектор]`
   (`POST /api/nomenclature/embeddings/rebuild`); новые позиции получают вектор
   в `Create` и добираются `EmbeddingBackfillService`.

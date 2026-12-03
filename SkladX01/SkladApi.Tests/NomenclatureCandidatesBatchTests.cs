@@ -142,6 +142,71 @@ public class NomenclatureCandidatesBatchTests
     }
 
     [Fact]
+    public async Task Lexical_fallback_searches_by_words_when_phrase_not_found()
+    {
+        var embeddings = new CountingEmbeddingService(_ => [1f, 0f, 0f])
+        {
+            IsAvailable = false,
+        };
+        var repository = new FakeNomenclatureRepository
+        {
+            AnyRows = [Quick(5, "Шайба Цинк_10")],
+        };
+        var controller = Create(embeddings, repository: repository);
+
+        var result = await controller.CandidatesBatch(
+            new CandidatesBatchRequest(["Шайба цинк 10 ГОСТ 11371-78"], 5), default);
+
+        var items = Assert.IsAssignableFrom<IReadOnlyList<CandidatesBatchItem>>(
+            Assert.IsType<OkObjectResult>(result).Value);
+
+        Assert.Equal(5, Assert.Single(items[0].Candidates).Id);
+        Assert.Equal(
+            new[] { "шайб", "цинк", "10", "гост", "11371", "78" },
+            repository.AnyTerms);
+    }
+
+    [Fact]
+    public async Task Lexical_fallback_keeps_candidates_with_same_numbers()
+    {
+        var embeddings = new CountingEmbeddingService(_ => [1f, 0f, 0f])
+        {
+            IsAvailable = false,
+        };
+        var repository = new FakeNomenclatureRepository
+        {
+            AnyRows = [Quick(1, "Гвозди 40"), Quick(2, "Гвозди 2,5 х 50")],
+        };
+        var controller = Create(embeddings, repository: repository);
+
+        var result = await controller.CandidatesBatch(
+            new CandidatesBatchRequest(["гвозди 2,5х50"], 5), default);
+
+        var items = Assert.IsAssignableFrom<IReadOnlyList<CandidatesBatchItem>>(
+            Assert.IsType<OkObjectResult>(result).Value);
+
+        Assert.Equal(2, Assert.Single(items[0].Candidates).Id);
+    }
+
+    [Fact]
+    public async Task Lexical_fallback_returns_empty_without_matches()
+    {
+        var embeddings = new CountingEmbeddingService(_ => [1f, 0f, 0f])
+        {
+            IsAvailable = false,
+        };
+        var controller = Create(embeddings);
+
+        var result = await controller.CandidatesBatch(
+            new CandidatesBatchRequest(["уголок перфорированный"], 5), default);
+
+        var items = Assert.IsAssignableFrom<IReadOnlyList<CandidatesBatchItem>>(
+            Assert.IsType<OkObjectResult>(result).Value);
+
+        Assert.Empty(items[0].Candidates);
+    }
+
+    [Fact]
     public async Task Single_candidates_response_keeps_same_shape()
     {
         var controller = Create(new CountingEmbeddingService(_ => [1f, 0f, 0f]));
@@ -158,9 +223,10 @@ public class NomenclatureCandidatesBatchTests
 
     private static NomenclatureController Create(
         IEmbeddingService embeddings,
-        IReadOnlyList<НоменклатураQuickDto>? quickRows = null) =>
+        IReadOnlyList<НоменклатураQuickDto>? quickRows = null,
+        FakeNomenclatureRepository? repository = null) =>
         new(
-            new FakeNomenclatureRepository
+            repository ?? new FakeNomenclatureRepository
             {
                 WithVector = [Шайба, Гайка],
                 QuickRows = quickRows ?? [],
@@ -212,6 +278,8 @@ public class NomenclatureCandidatesBatchTests
     {
         public IReadOnlyList<НоменклатураВекторDto> WithVector { get; init; } = [];
         public IReadOnlyList<НоменклатураQuickDto> QuickRows { get; init; } = [];
+        public IReadOnlyList<НоменклатураQuickDto> AnyRows { get; init; } = [];
+        public IReadOnlyList<string>? AnyTerms { get; private set; }
 
         public Task<IReadOnlyList<НоменклатураВекторDto>> GetWithVectorAsync() =>
             Task.FromResult(WithVector);
@@ -221,6 +289,14 @@ public class NomenclatureCandidatesBatchTests
 
         public Task<IReadOnlyList<НоменклатураQuickDto>> QuickSearchAsync(
             string query, int limit) => Task.FromResult(QuickRows);
+
+        public Task<IReadOnlyList<НоменклатураQuickDto>> QuickSearchAnyAsync(
+            IReadOnlyList<string> terms, int limit)
+        {
+            AnyTerms = terms;
+
+            return Task.FromResult(AnyRows);
+        }
 
         public Task<IReadOnlyList<НоменклатураDto>> GetActiveAsync() =>
             Task.FromResult<IReadOnlyList<НоменклатураDto>>([]);

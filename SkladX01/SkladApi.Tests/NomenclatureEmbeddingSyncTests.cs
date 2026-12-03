@@ -190,6 +190,9 @@ public class NomenclatureEmbeddingSyncTests
         public Task<IReadOnlyList<НоменклатураQuickDto>> QuickSearchAsync(
             string query, int limit) => Task.FromResult(QuickRows);
 
+        public Task<IReadOnlyList<НоменклатураQuickDto>> QuickSearchAnyAsync(
+            IReadOnlyList<string> terms, int limit) => Task.FromResult(QuickRows);
+
         public Task<int> CreateAsync(СоздатьНоменклатуруRequest request) =>
             Task.FromResult(CreatedId);
 

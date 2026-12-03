@@ -4,6 +4,7 @@ using Microsoft.Extensions.Options;
 using SkladApi.Dtos;
 using SkladApi.Repositories;
 using SkladApi.Services;
+using System.Text.RegularExpressions;
 
 namespace SkladApi.Controllers;
 
@@ -326,6 +327,24 @@ public class NomenclatureController : ControllerBase
                 StatusCodes.Status503ServiceUnavailable,
                 new { error = "Справочник номенклатуры недоступен: проверьте SQL Server." });
         }
+    }
+
+    /// <summary>
+    /// Последняя закупочная цена: приоритет — текущий поставщик, затем любой,
+    /// затем цена из карточки. Для подстановки в строку прихода.
+    /// </summary>
+    [HttpGet("{id:int}/last-price")]
+    public async Task<ActionResult<LastPurchasePriceDto>> LastPrice(
+        int id,
+        [FromQuery] int? supplierId,
+        [FromServices] IPurchasePriceRepository purchasePrices,
+        CancellationToken cancellationToken)
+    {
+        var price = await purchasePrices.GetLastAsync(id, supplierId, cancellationToken);
+
+        return price is null
+            ? NotFound(new { error = "Номенклатура не найдена." })
+            : Ok(price);
     }
 
     /// <summary>Справочники для быстрого создания номенклатуры «на лету».</summary>
@@ -743,11 +762,26 @@ public class NomenclatureController : ControllerBase
     private async Task<List<НоменклатураКандидатDto>> LexicalCandidatesAsync(string text, int limit)
     {
         var rows = await _номенклатура.QuickSearchAsync(text, limit);
+        var terms = BuildSearchTerms(text);
+
+        // Целая фраза не нашлась (длинное название из накладной) — ищем по словам.
+        if (rows.Count == 0 && terms.Count > 0)
+        {
+            rows = await _номенклатура.QuickSearchAnyAsync(terms, Math.Clamp(limit, 1, 20));
+        }
 
         return rows
+            .Where(row => !FuzzyMatcher.NumbersConflict(text, row.Название))
             .Select(row =>
             {
-                var lexical = FuzzyMatcher.Similarity(text, row.Название);
+                var lexical = Math.Max(
+                    FuzzyMatcher.Similarity(text, row.Название),
+                    Coverage(terms, row.Название));
+
+                if (FuzzyMatcher.ContainsAllNumbers(text, row.Название))
+                {
+                    lexical = Math.Min(100, lexical + 15);
+                }
 
                 return new НоменклатураКандидатDto(
                     row.Id,
@@ -757,6 +791,70 @@ public class NomenclatureController : ControllerBase
                     null,
                     lexical);
             })
+            .OrderByDescending(item => item.Score)
+            .Take(Math.Clamp(limit, 1, 20))
             .ToList();
     }
+
+    /// <summary>
+    /// Слова для поиска: буквы и цифры по отдельности, «ё» → «е», без служебных
+    /// слов и единиц. У длинных слов берётся основа из 4 букв: «уголок» → «угол»
+    /// находит «Уголки», «плёнка» → «плен» находит «Плёнка».
+    /// </summary>
+    private static IReadOnlyList<string> BuildSearchTerms(string text)
+    {
+        var normalized = text.ToLowerInvariant().Replace('ё', 'е');
+        var terms = new List<string>(8);
+
+        foreach (Match match in SearchTermRegex.Matches(normalized))
+        {
+            var token = match.Value;
+
+            // Одиночные цифры важны («болт 8x60»), одиночные буквы — нет.
+            if ((token.Length < 2 && !char.IsDigit(token[0]))
+                || SearchStopWords.Contains(token))
+            {
+                continue;
+            }
+
+            var term = token.Length >= 5 && !token.All(char.IsDigit)
+                ? token[..4]
+                : token;
+
+            if (!terms.Contains(term))
+            {
+                terms.Add(term);
+            }
+
+            if (terms.Count == 8)
+            {
+                break;
+            }
+        }
+
+        return terms;
+    }
+
+    /// <summary>Доля слов запроса, найденных в названии: 0…100.</summary>
+    private static int Coverage(IReadOnlyList<string> terms, string name)
+    {
+        if (terms.Count == 0)
+        {
+            return 0;
+        }
+
+        var normalized = name.ToLowerInvariant().Replace('ё', 'е');
+        var matched = terms.Count(term => normalized.Contains(term, StringComparison.Ordinal));
+
+        return (int)Math.Round(matched * 100.0 / terms.Count);
+    }
+
+    private static readonly Regex SearchTermRegex =
+        new(@"\p{L}+|\p{N}+", RegexOptions.Compiled);
+
+    private static readonly HashSet<string> SearchStopWords = new(StringComparer.Ordinal)
+    {
+        "для", "или", "при", "под", "над", "без", "что", "это", "как", "все",
+        "шт", "мм", "см", "кг", "гр", "м", "м2", "м3",
+    };
 }
