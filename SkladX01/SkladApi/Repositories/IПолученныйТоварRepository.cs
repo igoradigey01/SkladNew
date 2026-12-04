@@ -21,5 +21,6 @@ public interface IПолученныйТоварRepository
         DateTime? date,
         string? comment,
         IReadOnlyList<СоздатьСтрокуПриходаDto> rows,
+        bool возврат,
         CancellationToken cancellationToken = default);
 }

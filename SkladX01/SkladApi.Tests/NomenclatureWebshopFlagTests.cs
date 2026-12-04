@@ -90,10 +90,17 @@ public class NomenclatureWebshopFlagTests
         public Task<IReadOnlyList<НоменклатураВекторDto>> GetWithVectorAsync() =>
             Task.FromResult<IReadOnlyList<НоменклатураВекторDto>>([]);
 
+        public Task<(int Total, int WithVector)> GetVectorStatsAsync() =>
+            Task.FromResult((0, 0));
+
         public Task UpdateVectorAsync(int id, byte[] vector) => Task.CompletedTask;
 
         public Task<IReadOnlyList<НоменклатураQuickDto>> QuickSearchAsync(
             string query, int limit) =>
+            Task.FromResult<IReadOnlyList<НоменклатураQuickDto>>([]);
+
+        public Task<IReadOnlyList<НоменклатураQuickDto>> QuickSearchAnyAsync(
+            IReadOnlyList<string> terms, int limit) =>
             Task.FromResult<IReadOnlyList<НоменклатураQuickDto>>([]);
 
         public Task<string> GetNextCodeAsync() => Task.FromResult("НМ-00001");

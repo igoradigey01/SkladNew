@@ -11,15 +11,18 @@ public sealed class EmbeddingBackfillService : BackgroundService
 {
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly EmbeddingBackfillSettings _settings;
+    private readonly IOptionsMonitor<EmbeddingSettings> _embeddings;
     private readonly ILogger<EmbeddingBackfillService> _logger;
 
     public EmbeddingBackfillService(
         IServiceScopeFactory scopeFactory,
         IOptions<EmbeddingBackfillSettings> settings,
+        IOptionsMonitor<EmbeddingSettings> embeddings,
         ILogger<EmbeddingBackfillService> logger)
     {
         _scopeFactory = scopeFactory;
         _settings = settings.Value;
+        _embeddings = embeddings;
         _logger = logger;
     }
 
@@ -37,6 +40,12 @@ public sealed class EmbeddingBackfillService : BackgroundService
 
     private async Task BackfillAsync(CancellationToken cancellationToken)
     {
+        // Сервис эмбеддингов выключен в админке — не ходим ни в БД, ни в сеть.
+        if (!_embeddings.CurrentValue.IsConfigured)
+        {
+            return;
+        }
+
         try
         {
             using var scope = _scopeFactory.CreateScope();

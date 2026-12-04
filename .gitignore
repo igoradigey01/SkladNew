@@ -32,6 +32,10 @@ appsettings.*.json
 appsettings.local.json
 *.config.backup
 
+# Настройки LLM из админки (могут содержать API-ключ)
+llm-settings.json
+llm-settings.json.tmp
+
 # Generated files
 *.AssemblyInfo.cs
 *.generated.cs

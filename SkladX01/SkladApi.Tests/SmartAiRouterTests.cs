@@ -124,6 +124,38 @@ public class SmartAiRouterTests
         Assert.Equal(2, local.Calls);
     }
 
+    [Fact]
+    public async Task Uses_cloud_without_probe_when_local_is_disabled()
+    {
+        var local = new FakeLocalProvider { IsConfigured = false };
+        var cloud = new FakeCloudProvider { Handler = () => Task.FromResult(Doc("cloud")) };
+        var probe = new CountingProbe();
+
+        var router = CreateRouter(local, cloud, probe: probe);
+
+        var document = await router.ParseAsync(null, "текст", default);
+
+        Assert.Equal("cloud", document.DocumentNumber);
+        Assert.Equal(0, local.Calls);
+        Assert.Equal(1, cloud.Calls);
+        Assert.Equal(0, probe.Calls);
+    }
+
+    [Fact]
+    public async Task Throws_when_local_is_disabled_and_cloud_not_configured()
+    {
+        var local = new FakeLocalProvider { IsConfigured = false };
+        var cloud = new FakeCloudProvider { IsConfigured = false };
+
+        var router = CreateRouter(local, cloud);
+
+        await Assert.ThrowsAsync<AiFeaturesDisabledException>(
+            () => router.ParseAsync(null, "текст", default));
+
+        Assert.Equal(0, local.Calls);
+        Assert.Equal(0, cloud.Calls);
+    }
+
     private static SmartAiRouter CreateRouter(
         FakeLocalProvider local,
         FakeCloudProvider cloud,

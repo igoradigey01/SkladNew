@@ -1,8 +1,10 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Options;
 using SkladApi.Dtos;
 using SkladApi.Repositories;
 using SkladApi.Services;
+using System.Text.RegularExpressions;
 
 namespace SkladApi.Controllers;
 
@@ -15,6 +17,10 @@ public class NomenclatureController : ControllerBase
     private const int МаксимальнаяДлинаНазвания = 200;
     private const int МаксимальнаяДлинаАртикула = 50;
     private const int МаксимальнаяДлинаКраткогоНазвания = 50;
+
+    // Верхняя граница батча: одна накладная крупнее вряд ли будет, а Ollama
+    // получает один HTTP-запрос на весь список.
+    private const int МаксимумПозицийВBatch = 100;
 
     private readonly IНоменклатураRepository _номенклатура;
     private readonly IEmbeddingService _embeddings;
@@ -68,6 +74,12 @@ public class NomenclatureController : ControllerBase
             return BadRequest(new { error = "Поисковый запрос пуст." });
         }
 
+        // Векторный поиск выключен — прозрачно отдаём лексический результат.
+        if (!_embeddings.IsAvailable)
+        {
+            return Ok(await LexicalSearchAsync(q.Trim(), limit));
+        }
+
         float[] query;
 
         try
@@ -76,11 +88,11 @@ public class NomenclatureController : ControllerBase
         }
         catch (HttpRequestException exception)
         {
-            _logger.LogError(exception, "Ollama embeddings недоступна");
+            _logger.LogError(exception, "Сервис эмбеддингов недоступен");
 
             return StatusCode(
                 StatusCodes.Status502BadGateway,
-                new { error = "Сервис эмбеддингов недоступен (Ollama на ks34)." });
+                new { error = "Сервис эмбеддингов недоступен. Проверьте настройки блока «Эмбеддинги»." });
         }
 
         var rows = await _номенклатура.GetWithVectorAsync();
@@ -116,6 +128,11 @@ public class NomenclatureController : ControllerBase
 
         var text = q.Trim();
 
+        if (!_embeddings.IsAvailable)
+        {
+            return Ok(await LexicalCandidatesAsync(text, limit));
+        }
+
         float[] query;
 
         try
@@ -134,30 +151,78 @@ public class NomenclatureController : ControllerBase
 
         var rows = await _номенклатура.GetWithVectorAsync();
 
-        var scored = rows
-            .Where(row => !FuzzyMatcher.NumbersConflict(text, row.Название))
-            .Select(row =>
-            {
-                var cosine = VectorMath.Cosine(query, VectorMath.ToFloats(row.Вектор));
-                var lexical = FuzzyMatcher.Similarity(text, row.Название);
-
-                return new
-                {
-                    row.Id,
-                    name = row.Название,
-                    price = row.ЦенаПродажная,
-                    score = Math.Round(cosine * 50 + lexical * 0.5, 1),
-                    cosine = Math.Round(cosine, 3),
-                    lexical,
-                };
-            })
-            .OrderByDescending(item => item.score)
-            .Take(Math.Clamp(limit, 1, 20))
-            .ToList();
+        var scored = ScoreCandidates(text, query, rows, limit);
 
         return scored.Count == 0
             ? Ok(await LexicalCandidatesAsync(text, limit))
             : Ok(scored);
+    }
+
+    /// <summary>
+    /// Кандидаты для нескольких позиций сразу: один вызов эмбеддингов на весь батч
+    /// и одно чтение таблицы векторов. Для накладной из 20 строк это 1 запрос
+    /// к Ollama вместо 20.
+    /// </summary>
+    [HttpPost("candidates/batch")]
+    public async Task<IActionResult> CandidatesBatch(
+        [FromBody] CandidatesBatchRequest? request,
+        CancellationToken cancellationToken = default)
+    {
+        var queries = (request?.Queries ?? [])
+            .Select(query => query?.Trim() ?? string.Empty)
+            .Where(query => query.Length > 0)
+            .ToList();
+
+        if (queries.Count == 0)
+        {
+            return BadRequest(new { error = "Список позиций пуст." });
+        }
+
+        if (queries.Count > МаксимумПозицийВBatch)
+        {
+            return BadRequest(
+                new { error = $"Слишком много позиций: не больше {МаксимумПозицийВBatch}." });
+        }
+
+        var limit = Math.Clamp(request?.Limit ?? 5, 1, 20);
+
+        if (!_embeddings.IsAvailable)
+        {
+            return Ok(await LexicalBatchAsync(queries, limit));
+        }
+
+        float[][] vectors;
+
+        try
+        {
+            vectors = await _embeddings.GetEmbeddingsAsync(queries, cancellationToken);
+        }
+        catch (Exception exception)
+            when (!cancellationToken.IsCancellationRequested
+                && exception is HttpRequestException or TaskCanceledException)
+        {
+            _logger.LogWarning(
+                exception, "Эмбеддинг недоступен — лексический fallback в candidates/batch");
+
+            return Ok(await LexicalBatchAsync(queries, limit));
+        }
+
+        var rows = await _номенклатура.GetWithVectorAsync();
+
+        var results = new List<CandidatesBatchItem>(queries.Count);
+
+        for (var index = 0; index < queries.Count; index++)
+        {
+            var scored = ScoreCandidates(queries[index], vectors[index], rows, limit);
+
+            results.Add(new CandidatesBatchItem(
+                queries[index],
+                scored.Count > 0
+                    ? scored
+                    : await LexicalCandidatesAsync(queries[index], limit)));
+        }
+
+        return Ok(results);
     }
 
     /// <summary>
@@ -169,6 +234,13 @@ public class NomenclatureController : ControllerBase
         [FromQuery] int batch = 16,
         CancellationToken cancellationToken = default)
     {
+        if (!_embeddings.IsAvailable)
+        {
+            return StatusCode(
+                StatusCodes.Status503ServiceUnavailable,
+                new { error = DisabledAiMessages.Embeddings });
+        }
+
         await _номенклатура.EnsureVectorColumnAsync();
 
         var pending = await _номенклатура.GetWithoutVectorAsync();
@@ -195,7 +267,29 @@ public class NomenclatureController : ControllerBase
             }
         }
 
-        return Ok(new { pending = pending.Count, updated, failed });
+        return Ok(new { pending = pending.Count, updated, failed, dimensions = _embeddings.Dimensions });
+    }
+
+    /// <summary>Состояние сервиса эмбеддингов: узел, размерность, покрытие векторами.</summary>
+    [HttpGet("embeddings/status")]
+    public async Task<ActionResult<EmbeddingsStatusDto>> EmbeddingsStatus(
+        [FromServices] IEmbeddingsHealthProbe embeddingsProbe,
+        [FromServices] IOptionsMonitor<EmbeddingSettings> embeddingSettings,
+        CancellationToken cancellationToken)
+    {
+        var settings = embeddingSettings.CurrentValue;
+        var available = await embeddingsProbe.IsAliveAsync(cancellationToken);
+        var (total, withVector) = await _номенклатура.GetVectorStatsAsync();
+
+        return Ok(new EmbeddingsStatusDto(
+            settings.Enabled,
+            settings.BaseUrl,
+            settings.Model,
+            settings.Dimensions,
+            available,
+            total,
+            withVector,
+            total - withVector));
     }
 
     /// <summary>
@@ -233,6 +327,24 @@ public class NomenclatureController : ControllerBase
                 StatusCodes.Status503ServiceUnavailable,
                 new { error = "Справочник номенклатуры недоступен: проверьте SQL Server." });
         }
+    }
+
+    /// <summary>
+    /// Последняя закупочная цена: приоритет — текущий поставщик, затем любой,
+    /// затем цена из карточки. Для подстановки в строку прихода.
+    /// </summary>
+    [HttpGet("{id:int}/last-price")]
+    public async Task<ActionResult<LastPurchasePriceDto>> LastPrice(
+        int id,
+        [FromQuery] int? supplierId,
+        [FromServices] IPurchasePriceRepository purchasePrices,
+        CancellationToken cancellationToken)
+    {
+        var price = await purchasePrices.GetLastAsync(id, supplierId, cancellationToken);
+
+        return price is null
+            ? NotFound(new { error = "Номенклатура не найдена." })
+            : Ok(price);
     }
 
     /// <summary>Справочники для быстрого создания номенклатуры «на лету».</summary>
@@ -586,26 +698,163 @@ public class NomenclatureController : ControllerBase
         }
     }
 
-    /// <summary>Лексический fallback: новые позиции без вектора всё равно находятся.</summary>
-    private async Task<List<object>> LexicalCandidatesAsync(string text, int limit)
+    /// <summary>
+    /// Прозрачный лексический поиск, когда векторный отключён (Ollama:Enabled=false).
+    /// Форма ответа совпадает с <c>GET /api/nomenclature/search</c>.
+    /// </summary>
+    private async Task<List<object>> LexicalSearchAsync(string text, int limit)
     {
         var rows = await _номенклатура.QuickSearchAsync(text, limit);
 
         return rows
-            .Select(row =>
+            .Select(row => (object)new
             {
-                var lexical = FuzzyMatcher.Similarity(text, row.Название);
-
-                return (object)new
-                {
-                    row.Id,
-                    name = row.Название,
-                    price = row.ЦенаПродажная,
-                    score = Math.Round(lexical * 0.5, 1),
-                    cosine = (double?)null,
-                    lexical,
-                };
+                row.Id,
+                name = row.Название,
+                // Приводим к шкале косинуса 0..1, как у векторного ответа.
+                score = Math.Round((double)FuzzyMatcher.Similarity(text, row.Название) / 100, 4),
             })
             .ToList();
     }
+
+    /// <summary>Гибридный скор: косинус 50% + Левенштейн 50%, числа из разных диапазонов отсекаются.</summary>
+    private static List<НоменклатураКандидатDto> ScoreCandidates(
+        string text,
+        float[] query,
+        IReadOnlyList<НоменклатураВекторDto> rows,
+        int limit) =>
+        rows
+            .Where(row => !FuzzyMatcher.NumbersConflict(text, row.Название))
+            .Select(row =>
+            {
+                var cosine = VectorMath.Cosine(query, VectorMath.ToFloats(row.Вектор));
+                var lexical = FuzzyMatcher.Similarity(text, row.Название);
+
+                return new НоменклатураКандидатDto(
+                    row.Id,
+                    row.Название,
+                    row.ЦенаПродажная,
+                    Math.Round(cosine * 50 + lexical * 0.5, 1),
+                    Math.Round(cosine, 3),
+                    lexical);
+            })
+            .OrderByDescending(item => item.Score)
+            .Take(Math.Clamp(limit, 1, 20))
+            .ToList();
+
+    /// <summary>Лексический fallback для всего батча: сеть не трогаем.</summary>
+    private async Task<List<CandidatesBatchItem>> LexicalBatchAsync(
+        IReadOnlyList<string> queries,
+        int limit)
+    {
+        var results = new List<CandidatesBatchItem>(queries.Count);
+
+        foreach (var query in queries)
+        {
+            results.Add(new CandidatesBatchItem(
+                query, await LexicalCandidatesAsync(query, limit)));
+        }
+
+        return results;
+    }
+
+    /// <summary>Лексический fallback: новые позиции без вектора всё равно находятся.</summary>
+    private async Task<List<НоменклатураКандидатDto>> LexicalCandidatesAsync(string text, int limit)
+    {
+        var rows = await _номенклатура.QuickSearchAsync(text, limit);
+        var terms = BuildSearchTerms(text);
+
+        // Целая фраза не нашлась (длинное название из накладной) — ищем по словам.
+        if (rows.Count == 0 && terms.Count > 0)
+        {
+            rows = await _номенклатура.QuickSearchAnyAsync(terms, Math.Clamp(limit, 1, 20));
+        }
+
+        return rows
+            .Where(row => !FuzzyMatcher.NumbersConflict(text, row.Название))
+            .Select(row =>
+            {
+                var lexical = Math.Max(
+                    FuzzyMatcher.Similarity(text, row.Название),
+                    Coverage(terms, row.Название));
+
+                if (FuzzyMatcher.ContainsAllNumbers(text, row.Название))
+                {
+                    lexical = Math.Min(100, lexical + 15);
+                }
+
+                return new НоменклатураКандидатDto(
+                    row.Id,
+                    row.Название,
+                    row.ЦенаПродажная,
+                    Math.Round(lexical * 0.5, 1),
+                    null,
+                    lexical);
+            })
+            .OrderByDescending(item => item.Score)
+            .Take(Math.Clamp(limit, 1, 20))
+            .ToList();
+    }
+
+    /// <summary>
+    /// Слова для поиска: буквы и цифры по отдельности, «ё» → «е», без служебных
+    /// слов и единиц. У длинных слов берётся основа из 4 букв: «уголок» → «угол»
+    /// находит «Уголки», «плёнка» → «плен» находит «Плёнка».
+    /// </summary>
+    private static IReadOnlyList<string> BuildSearchTerms(string text)
+    {
+        var normalized = text.ToLowerInvariant().Replace('ё', 'е');
+        var terms = new List<string>(8);
+
+        foreach (Match match in SearchTermRegex.Matches(normalized))
+        {
+            var token = match.Value;
+
+            // Одиночные цифры важны («болт 8x60»), одиночные буквы — нет.
+            if ((token.Length < 2 && !char.IsDigit(token[0]))
+                || SearchStopWords.Contains(token))
+            {
+                continue;
+            }
+
+            var term = token.Length >= 5 && !token.All(char.IsDigit)
+                ? token[..4]
+                : token;
+
+            if (!terms.Contains(term))
+            {
+                terms.Add(term);
+            }
+
+            if (terms.Count == 8)
+            {
+                break;
+            }
+        }
+
+        return terms;
+    }
+
+    /// <summary>Доля слов запроса, найденных в названии: 0…100.</summary>
+    private static int Coverage(IReadOnlyList<string> terms, string name)
+    {
+        if (terms.Count == 0)
+        {
+            return 0;
+        }
+
+        var normalized = name.ToLowerInvariant().Replace('ё', 'е');
+        var matched = terms.Count(term => normalized.Contains(term, StringComparison.Ordinal));
+
+        return (int)Math.Round(matched * 100.0 / terms.Count);
+    }
+
+    private static readonly Regex SearchTermRegex =
+        new(@"\p{L}+|\p{N}+", RegexOptions.Compiled);
+
+    private static readonly HashSet<string> SearchStopWords = new(StringComparer.Ordinal)
+    {
+        "для", "или", "при", "под", "над", "без", "что", "это", "как", "все",
+        "шт", "мм", "см", "кг", "гр", "м", "м2", "м3",
+    };
 }

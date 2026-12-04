@@ -157,9 +157,9 @@ public class КлиентController : ControllerBase
             return BadRequest(new { error = "Нужна хотя бы одна строка." });
         }
 
-        if (dto.Строки.Any(row => row.Количество <= 0))
+        if (dto.Строки.Any(row => row.Количество == 0))
         {
-            return BadRequest(new { error = "Количество должно быть больше нуля." });
+            return BadRequest(new { error = "Количество не может быть нулевым." });
         }
 
         if (dto.Строки.Any(row => row.Цена < 0))
@@ -317,7 +317,31 @@ public class КлиентController : ControllerBase
                 dto.Дата,
                 dto.Комментарий,
                 dto.Строки,
+                dto.Возврат,
                 cancellationToken);
+        }
+        catch (SqlException exception) when (exception.Number == 547)
+        {
+            _logger.LogWarning(
+                exception,
+                "Накладная отклонена ограничениями БД (сделка {DealId})",
+                dealId);
+
+            return Conflict(new
+            {
+                error = "Данные накладной нарушают ограничения базы.",
+                detail = exception.Message,
+            });
+        }
+        catch (SqlException exception) when (exception.Number >= 50000)
+        {
+            _logger.LogWarning(
+                exception,
+                "Накладная отклонена базой (сделка {DealId}, код {Number})",
+                dealId,
+                exception.Number);
+
+            return BadRequest(new { error = exception.Message });
         }
         catch (SqlException exception)
         {
@@ -328,7 +352,7 @@ public class КлиентController : ControllerBase
 
             return StatusCode(
                 StatusCodes.Status503ServiceUnavailable,
-                new { error = "База данных недоступна: проверьте SQL Server." });
+                new { error = "База данных недоступна: проверьте SQL Server.", detail = exception.Message });
         }
 
         return result.Статус switch
@@ -392,6 +416,29 @@ public class КлиентController : ControllerBase
             result = await _принятыеДеньгиRepository.CreateAsync(
                 dealId, dto, cancellationToken);
         }
+        catch (SqlException exception) when (exception.Number == 547)
+        {
+            _logger.LogWarning(
+                exception,
+                "Платёж отклонён ограничениями БД (сделка {DealId})",
+                dealId);
+
+            return Conflict(new
+            {
+                error = "Данные платежа нарушают ограничения базы.",
+                detail = exception.Message,
+            });
+        }
+        catch (SqlException exception) when (exception.Number >= 50000)
+        {
+            _logger.LogWarning(
+                exception,
+                "Платёж отклонён базой (сделка {DealId}, код {Number})",
+                dealId,
+                exception.Number);
+
+            return BadRequest(new { error = exception.Message });
+        }
         catch (SqlException exception)
         {
             _logger.LogError(
@@ -401,7 +448,7 @@ public class КлиентController : ControllerBase
 
             return StatusCode(
                 StatusCodes.Status503ServiceUnavailable,
-                new { error = "База данных недоступна: проверьте SQL Server." });
+                new { error = "База данных недоступна: проверьте SQL Server.", detail = exception.Message });
         }
 
         return result.Статус switch
@@ -477,7 +524,103 @@ public class КлиентController : ControllerBase
             СпособОплаты = old.СпособОплаты,
             НомерДокумента = old.НомерДокумента,
             Комментарий = old.Комментарий,
+            ОперацияТип = old.ОперацияТип,
         });
+    }
+
+    /// <summary>
+    /// Удаляет ошибочную накладную. Строки Расход удаляются каскадом
+    /// (FK_Расход_Накладная ON DELETE CASCADE), поэтому остатки
+    /// пересчитываются автоматически. Удаление фиксируется в AuditLog.
+    /// </summary>
+    [HttpDelete("marks/{dealId:guid}/products/{id:int}")]
+    public async Task<IActionResult> DeleteInvoice(
+        Guid dealId,
+        int id,
+        CancellationToken cancellationToken)
+    {
+        var belongs = await _отпущенныйТоварRepository.InvoiceBelongsToDealAsync(
+            dealId, id, cancellationToken);
+
+        if (!belongs)
+        {
+            return NotFound();
+        }
+
+        var rows = await _отпущенныйТоварRepository.GetRowsAsync(id, cancellationToken);
+
+        var snapshot = rows.Select(row => new
+        {
+            id = row.Id,
+            nomenclatureId = row.НоменклатураId,
+            quantity = row.Количество,
+            price = row.Цена,
+            sum = row.Сумма,
+        }).ToList();
+
+        var entity = new НакладнаяРасход { Id = id };
+        _context.НакладныеРасходы.Attach(entity);
+        _context.НакладныеРасходы.Remove(entity);
+
+        await _auditService.LogChangeAsync(
+            AuditEntityTypes.Invoice,
+            id,
+            AuditActions.Delete,
+            snapshot,
+            null,
+            cancellationToken);
+
+        try
+        {
+            await _context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException)
+        {
+            return Conflict(new { error = "Не удалось удалить накладную." });
+        }
+
+        return NoContent();
+    }
+
+    /// <summary>
+    /// Удаляет ошибочный платёж. Удаление фиксируется в AuditLog.
+    /// </summary>
+    [HttpDelete("marks/{dealId:guid}/payments/{id:int}")]
+    public async Task<IActionResult> DeletePayment(
+        Guid dealId,
+        int id,
+        CancellationToken cancellationToken)
+    {
+        var old = await _принятыеДеньгиRepository.GetByIdAsync(
+            dealId, id, cancellationToken);
+
+        if (old is null)
+        {
+            return NotFound();
+        }
+
+        var entity = new Деньги { Id = id };
+        _context.Деньги.Attach(entity);
+        _context.Деньги.Remove(entity);
+
+        await _auditService.LogChangeAsync(
+            AuditEntityTypes.Payment,
+            id,
+            AuditActions.Delete,
+            new { sum = old.Сумма, operationType = old.ОперацияТип },
+            null,
+            cancellationToken);
+
+        try
+        {
+            await _context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException)
+        {
+            return Conflict(new { error = "Не удалось удалить платёж." });
+        }
+
+        return NoContent();
     }
 
     [HttpPost("{id:int}/marks")]

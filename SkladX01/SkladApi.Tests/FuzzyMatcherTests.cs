@@ -30,6 +30,14 @@ public class FuzzyMatcherTests
     }
 
     [Fact]
+    public void Contains_all_numbers_needs_every_number_of_query()
+    {
+        Assert.True(FuzzyMatcher.ContainsAllNumbers("болт 8x60", "болтМебелЦинк.8 х60"));
+        Assert.False(FuzzyMatcher.ContainsAllNumbers("болт 8x60", "болтМебелЦинк.10 х60"));
+        Assert.False(FuzzyMatcher.ContainsAllNumbers("шайба", "Шайба Цинк_10"));
+    }
+
+    [Fact]
     public void Empty_source_gives_zero()
     {
         Assert.Equal(0, FuzzyMatcher.Similarity(null, "Шайба Цинк_10"));

@@ -11,27 +11,28 @@ namespace SkladApi.Services;
 /// </summary>
 public sealed class OllamaMultimodalProvider : ILocalAiProvider
 {
-    private readonly OllamaSettings _settings;
+    private readonly IOptionsMonitor<OllamaSettings> _settings;
     private readonly HttpClient _httpClient;
     private readonly ILogger<OllamaMultimodalProvider> _logger;
 
     public OllamaMultimodalProvider(
-        IOptions<OllamaSettings> settings,
+        IOptionsMonitor<OllamaSettings> settings,
         HttpClient httpClient,
         ILogger<OllamaMultimodalProvider> logger)
     {
-        _settings = settings.Value;
+        _settings = settings;
         _httpClient = httpClient;
         _logger = logger;
     }
 
-    public bool IsConfigured => true;
+    public bool IsConfigured => _settings.CurrentValue.IsConfigured;
 
     public async Task<ParsedDocumentDto> ParseAsync(
         byte[]? imageBytes,
         string text,
         CancellationToken cancellationToken)
     {
+        var settings = _settings.CurrentValue;
         var hasImage = imageBytes is { Length: > 0 };
 
         var userMessage = new Dictionary<string, object?>
@@ -47,7 +48,7 @@ public sealed class OllamaMultimodalProvider : ILocalAiProvider
 
         var payload = new Dictionary<string, object?>
         {
-            ["model"] = _settings.Model,
+            ["model"] = settings.Model,
             ["messages"] = new object[]
             {
                 new { role = "system", content = RecognitionPrompts.System },
@@ -59,13 +60,13 @@ public sealed class OllamaMultimodalProvider : ILocalAiProvider
         };
 
         // gemma4 по умолчанию тратит время на блок рассуждений — для разбора он не нужен.
-        if (_settings.Model.StartsWith("gemma4", StringComparison.OrdinalIgnoreCase))
+        if (settings.Model.StartsWith("gemma4", StringComparison.OrdinalIgnoreCase))
         {
             payload["think"] = false;
         }
 
         _logger.LogDebug(
-            "Ollama: модель {Model}, фото {HasImage}", _settings.Model, hasImage);
+            "Ollama: модель {Model}, фото {HasImage}", settings.Model, hasImage);
 
         using var response = await _httpClient.PostAsJsonAsync(
             "/api/chat", payload, cancellationToken);

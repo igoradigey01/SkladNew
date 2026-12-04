@@ -12,28 +12,30 @@ namespace SkladApi.Services;
 /// </summary>
 public sealed class DeepSeekMultimodalProvider : ICloudAiProvider
 {
-    private readonly DeepSeekSettings _settings;
+    private readonly IOptionsMonitor<DeepSeekSettings> _settings;
     private readonly HttpClient _httpClient;
     private readonly ILogger<DeepSeekMultimodalProvider> _logger;
 
     public DeepSeekMultimodalProvider(
-        IOptions<DeepSeekSettings> settings,
+        IOptionsMonitor<DeepSeekSettings> settings,
         HttpClient httpClient,
         ILogger<DeepSeekMultimodalProvider> logger)
     {
-        _settings = settings.Value;
+        _settings = settings;
         _httpClient = httpClient;
         _logger = logger;
     }
 
-    public bool IsConfigured => _settings.IsConfigured;
+    public bool IsConfigured => _settings.CurrentValue.IsConfigured;
 
     public async Task<ParsedDocumentDto> ParseAsync(
         byte[]? imageBytes,
         string text,
         CancellationToken cancellationToken)
     {
-        if (!_settings.IsConfigured)
+        var settings = _settings.CurrentValue;
+
+        if (!settings.IsConfigured)
         {
             throw new InvalidOperationException(
                 "DeepSeek не настроен: задайте DeepSeek:ApiKey.");
@@ -62,14 +64,14 @@ public sealed class DeepSeekMultimodalProvider : ICloudAiProvider
 
         var payload = new Dictionary<string, object?>
         {
-            ["model"] = _settings.Model,
+            ["model"] = settings.Model,
             ["messages"] = new object[]
             {
                 new { role = "system", content = RecognitionPrompts.BuildCloudSystemPrompt() },
                 new { role = "user", content = contentParts },
             },
             ["response_format"] = new { type = "json_object" },
-            ["max_tokens"] = _settings.MaxTokens,
+            ["max_tokens"] = settings.MaxTokens,
             ["temperature"] = 0,
             ["stream"] = false,
         };
@@ -79,10 +81,10 @@ public sealed class DeepSeekMultimodalProvider : ICloudAiProvider
             Content = JsonContent.Create(payload),
         };
         request.Headers.Authorization =
-            new AuthenticationHeaderValue("Bearer", _settings.ApiKey);
+            new AuthenticationHeaderValue("Bearer", settings.ApiKey);
 
         _logger.LogDebug(
-            "DeepSeek: модель {Model}, фото {HasImage}", _settings.Model, hasImage);
+            "DeepSeek: модель {Model}, фото {HasImage}", settings.Model, hasImage);
 
         using var response = await _httpClient.SendAsync(request, cancellationToken);
 

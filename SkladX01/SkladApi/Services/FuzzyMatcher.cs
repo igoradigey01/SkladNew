@@ -84,6 +84,18 @@ public static class FuzzyMatcher
         return left.Count > 0 && right.Count > 0 && !left.Overlaps(right);
     }
 
+    /// <summary>
+    /// true, если все числа запроса есть в названии: «болт 8x60» ближе к
+    /// «болтМебелЦинк.8 х60», чем к «болтМебелЦинк.10 х60».
+    /// </summary>
+    public static bool ContainsAllNumbers(string? source, string? target)
+    {
+        var left = ExtractNumbers(source);
+        var right = ExtractNumbers(target);
+
+        return left.Count > 0 && left.IsSubsetOf(right);
+    }
+
     private static HashSet<string> ExtractNumbers(string? value)
     {
         var numbers = new HashSet<string>(StringComparer.Ordinal);

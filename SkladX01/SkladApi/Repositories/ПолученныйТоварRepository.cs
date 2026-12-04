@@ -30,7 +30,8 @@ public class ПолученныйТоварRepository : IПолученныйТ�
     {
         const string sql = """
             SELECT i.[UETR] AS Id,
-                   N'П-' + RIGHT(CONVERT(varchar(36), i.[UETR]), 6) AS Номер,
+                   (CASE WHEN MIN(i.[Type]) = 6 THEN N'ВП-' ELSE N'П-' END)
+                       + RIGHT(CONVERT(varchar(36), i.[UETR]), 6) AS Номер,
                    MIN(i.[Date]) AS Дата,
                    CAST(SUM(i.[Sum]) AS decimal(18, 2)) AS Сумма,
                    s.[КодСделки] AS [СделкаId],
@@ -105,10 +106,15 @@ public class ПолученныйТоварRepository : IПолученныйТ�
         DateTime? date,
         string? comment,
         IReadOnlyList<СоздатьСтрокуПриходаDto> rows,
+        bool возврат,
         CancellationToken cancellationToken = default)
     {
         var дата = date ?? DateTime.Now;
         var uetr = Guid.NewGuid();
+        var префикс = возврат ? "ВП-" : "П-";
+        var номер = префикс + uetr.ToString("N")[^6..].ToUpperInvariant();
+        // 1 — закупка, 6 — возврат поставщику (отрицательные Quantity и Sum).
+        var тип = возврат ? 6 : 1;
         var комментарий = string.IsNullOrWhiteSpace(comment) ? null : comment.Trim();
 
         await using var connection = new SqlConnection(_connectionString);
@@ -166,16 +172,22 @@ public class ПолученныйТоварRepository : IПолученныйТ�
                     НоменклатураId: missing);
             }
 
-            var lines = rows.Select(row => new
+            var lines = rows.Select(row =>
             {
-                row.НоменклатураId,
-                row.Количество,
-                row.Цена,
-                Sum = Math.Round(
-                    row.Количество * row.Цена, 2, MidpointRounding.AwayFromZero),
+                var количество = возврат ? -row.Количество : row.Количество;
+
+                return new
+                {
+                    row.НоменклатураId,
+                    row.Цена,
+                    Количество = количество,
+                    Sum = Math.Round(
+                        количество * row.Цена, 2, MidpointRounding.AwayFromZero),
+                };
             }).ToArray();
 
-            // Тип 1 (закупка) обязателен: TR_Приход_Проверка сверяет Type и ПоставщикId.
+            // TR_Приход_Проверка сверяет Type и ПоставщикId: 1 — закупка,
+            // 6 — возврат поставщику (отрицательные Quantity и Sum).
             await connection.ExecuteAsync(
                 new CommandDefinition(
                     """
@@ -183,13 +195,14 @@ public class ПолученныйТоварRepository : IПолученныйТ�
                         ([UETR], [Date], [Type], [ПоставщикId], [КодСделкиПоставщика],
                          [НоменклатураId], [СкладId], [Quantity], [Price], [Sum], [Comment])
                     VALUES
-                        (@uetr, @дата, 1, @поставщикId, @dealId,
+                        (@uetr, @дата, @тип, @поставщикId, @dealId,
                          @НоменклатураId, @warehouseId, @Количество, @Цена, @Sum, @комментарий)
                     """,
                     lines.Select(line => new
                     {
                         uetr,
                         дата,
+                        тип,
                         поставщикId,
                         dealId,
                         warehouseId,
@@ -212,7 +225,7 @@ public class ПолученныйТоварRepository : IПолученныйТ�
                 new ПолученныйТоварDto
                 {
                     Id = uetr,
-                    Номер = "П-" + uetr.ToString("N")[^6..].ToUpperInvariant(),
+                    Номер = номер,
                     Дата = дата,
                     Сумма = сумма,
                     СделкаId = dealId,

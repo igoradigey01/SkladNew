@@ -90,7 +90,7 @@ public class DeepSeekMultimodalProviderTests
         };
 
         return new DeepSeekMultimodalProvider(
-            Options.Create(new DeepSeekSettings { ApiKey = apiKey, Model = "deepseek-flash" }),
+            TestOptions.Monitor(new DeepSeekSettings { ApiKey = apiKey, Model = "deepseek-flash" }),
             client,
             NullLogger<DeepSeekMultimodalProvider>.Instance);
     }

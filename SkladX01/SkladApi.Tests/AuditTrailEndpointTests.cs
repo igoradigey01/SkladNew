@@ -129,7 +129,6 @@ public class AuditTrailEndpointTests
 
     [Theory]
     [InlineData(0, 10)]
-    [InlineData(-1, 10)]
     [InlineData(1, -0.01)]
     public async Task Invoice_update_validates_numbers(decimal quantity, decimal price)
     {
@@ -142,6 +141,24 @@ public class AuditTrailEndpointTests
             CancellationToken.None);
 
         Assert.IsType<BadRequestObjectResult>(result.Result);
+    }
+
+    [Fact]
+    public async Task Invoice_update_allows_negative_quantity_for_return_rows()
+    {
+        var rows = new List<СтрокаНакладнойDto> { Row(11, quantity: 2m, price: 100m) };
+        var (controller, _, _) = Create(rows: rows);
+
+        var result = await controller.UpdateInvoiceRows(
+            DealId,
+            InvoiceId,
+            new ОбновитьНакладнуюDto
+            {
+                Строки = [new() { Id = 11, Количество = -2m, Цена = 100m }],
+            },
+            CancellationToken.None);
+
+        Assert.IsType<OkObjectResult>(result.Result);
     }
 
     [Fact]
@@ -387,6 +404,7 @@ public class AuditTrailEndpointTests
             DateTime? date,
             string? comment,
             IReadOnlyList<СоздатьСтрокуНакладнойDto> rows,
+            bool возврат,
             CancellationToken cancellationToken = default) =>
             Task.FromResult(new СозданиеНакладнойРезультат(
                 СозданиеНакладнойСтатус.СделкаНеНайдена));

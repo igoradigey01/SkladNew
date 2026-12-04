@@ -2,7 +2,7 @@ namespace SkladApi.Dtos;
 
 /// <summary>
 /// Приём денег от клиента по сделке. Платёж всегда клиентский
-/// (OperationType = 1, CounterpartyType = 1).
+/// (CounterpartyType = 1). OperationType = 1 для приёма и 2 для возврата.
 /// </summary>
 public class СоздатьПлатежDto
 {
@@ -18,6 +18,12 @@ public class СоздатьПлатежDto
     public string? НомерДокумента { get; set; }
 
     public string? Комментарий { get; set; }
+
+    /// <summary>
+    /// true — возврат денег клиенту: OperationType = 2 (оплата выдана),
+    /// сумма остаётся положительной.
+    /// </summary>
+    public bool Возврат { get; set; }
 }
 
 public enum СозданиеПлатежаСтатус

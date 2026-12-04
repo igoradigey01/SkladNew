@@ -147,7 +147,20 @@ public class ПоставщикController : ControllerBase
                 dto.Дата,
                 dto.Комментарий,
                 dto.Строки,
+                dto.Возврат,
                 cancellationToken);
+        }
+        catch (SqlException exception) when (exception.Number == 547)
+        {
+            return Conflict(new
+            {
+                error = "Данные документа нарушают ограничения базы.",
+                detail = exception.Message,
+            });
+        }
+        catch (SqlException exception) when (exception.Number >= 50000)
+        {
+            return BadRequest(new { error = exception.Message });
         }
         catch (SqlException exception)
         {
@@ -172,6 +185,78 @@ public class ПоставщикController : ControllerBase
             _ => StatusCode(
                 StatusCodes.Status500InternalServerError,
                 new { error = "Не удалось сохранить приход." }),
+        };
+    }
+
+    /// <summary>Выплачивает деньги поставщику по сделке.</summary>
+    [HttpPost("deals/{dealId:guid}/payments")]
+    public async Task<ActionResult<ОтданныеДеньгиDto>> CreatePayment(
+        Guid dealId,
+        [FromBody] СоздатьВыплатуDto? dto,
+        CancellationToken cancellationToken)
+    {
+        if (dto is null)
+        {
+            return BadRequest(new { error = "Нужна сумма выплаты." });
+        }
+
+        if (dto.Сумма <= 0)
+        {
+            return BadRequest(new { error = "Сумма должна быть больше нуля." });
+        }
+
+        if (dto.СпособОплаты is < 1 or > 3)
+        {
+            return BadRequest(new
+            {
+                error = "Способ оплаты: 1 — наличные, 2 — безналичный расчёт, 3 — банковская карта.",
+            });
+        }
+
+        if (dto.НомерДокумента?.Trim().Length > 30)
+        {
+            return BadRequest(new { error = "Номер документа длиннее 30 символов." });
+        }
+
+        if (dto.Комментарий?.Trim().Length > 500)
+        {
+            return BadRequest(new { error = "Комментарий длиннее 500 символов." });
+        }
+
+        СозданиеВыплатыРезультат result;
+
+        try
+        {
+            result = await _отданныеДеньгиRepository.CreateAsync(
+                dealId, dto, cancellationToken);
+        }
+        catch (SqlException exception) when (exception.Number == 547)
+        {
+            return Conflict(new
+            {
+                error = "Данные документа нарушают ограничения базы.",
+                detail = exception.Message,
+            });
+        }
+        catch (SqlException exception) when (exception.Number >= 50000)
+        {
+            return BadRequest(new { error = exception.Message });
+        }
+        catch (SqlException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status503ServiceUnavailable,
+                new { error = "База данных недоступна: проверьте SQL Server.", detail = exception.Message });
+        }
+
+        return result.Статус switch
+        {
+            СозданиеВыплатыСтатус.Успех =>
+                StatusCode(StatusCodes.Status201Created, result.Выплата),
+            СозданиеВыплатыСтатус.СделкаНеНайдена => NotFound(),
+            _ => StatusCode(
+                StatusCodes.Status500InternalServerError,
+                new { error = "Не удалось сохранить выплату." }),
         };
     }
 
@@ -209,9 +294,9 @@ public class ПоставщикController : ControllerBase
             return BadRequest(new { error = "Нужна хотя бы одна строка." });
         }
 
-        if (dto.Строки.Any(row => row.Количество <= 0))
+        if (dto.Строки.Any(row => row.Количество == 0))
         {
-            return BadRequest(new { error = "Количество должно быть больше нуля." });
+            return BadRequest(new { error = "Количество не может быть нулевым." });
         }
 
         if (dto.Строки.Any(row => row.Цена < 0))
@@ -392,6 +477,108 @@ public class ПоставщикController : ControllerBase
             Дата = old.Дата,
             Сумма = dto.Сумма,
             СделкаId = old.СделкаId,
+            СпособОплаты = old.СпособОплаты,
+            НомерДокумента = old.НомерДокумента,
+            Комментарий = old.Комментарий,
+            ОперацияТип = old.ОперацияТип,
         });
+    }
+
+    /// <summary>
+    /// Удаляет ошибочную приходную накладную: строки dbo.Приход удаляются
+    /// напрямую (шапки нет). Удаление фиксируется в AuditLog.
+    /// </summary>
+    [HttpDelete("deals/{dealId:guid}/receipts/{receiptId:guid}")]
+    public async Task<IActionResult> DeleteReceipt(
+        Guid dealId,
+        Guid receiptId,
+        CancellationToken cancellationToken)
+    {
+        var belongs = await _полученныйТоварRepository.ReceiptBelongsToDealAsync(
+            dealId, receiptId, cancellationToken);
+
+        if (!belongs)
+        {
+            return NotFound();
+        }
+
+        var rows = await _полученныйТоварRepository.GetRowsAsync(
+            receiptId, cancellationToken);
+
+        var snapshot = rows.Select(row => new
+        {
+            id = row.Id,
+            nomenclatureId = row.НоменклатураId,
+            quantity = row.Количество,
+            price = row.Цена,
+            sum = row.Сумма,
+        }).ToList();
+
+        foreach (var row in rows)
+        {
+            var entity = new Приход { Id = row.Id };
+            _context.Приходы.Attach(entity);
+            _context.Приходы.Remove(entity);
+        }
+
+        await _auditService.LogChangeAsync(
+            AuditEntityTypes.SupplierInvoice,
+            rows.Count > 0 ? rows.Min(row => row.Id) : 0,
+            AuditActions.Delete,
+            snapshot,
+            null,
+            cancellationToken);
+
+        try
+        {
+            await _context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException)
+        {
+            return Conflict(new { error = "Не удалось удалить приход." });
+        }
+
+        return NoContent();
+    }
+
+    /// <summary>
+    /// Удаляет ошибочную выплату поставщику. Удаление фиксируется в AuditLog.
+    /// </summary>
+    [HttpDelete("deals/{dealId:guid}/payments/{id:int}")]
+    public async Task<IActionResult> DeletePayment(
+        Guid dealId,
+        int id,
+        CancellationToken cancellationToken)
+    {
+        var old = await _отданныеДеньгиRepository.GetByIdAsync(
+            dealId, id, cancellationToken);
+
+        if (old is null)
+        {
+            return NotFound();
+        }
+
+        var entity = new Деньги { Id = id };
+        _context.Деньги.Attach(entity);
+        _context.Деньги.Remove(entity);
+
+        await _auditService.LogChangeAsync(
+            AuditEntityTypes.SupplierPayment,
+            id,
+            AuditActions.Delete,
+            new { sum = old.Сумма, operationType = old.ОперацияТип },
+            null,
+            cancellationToken);
+
+        try
+        {
+            await _context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException)
+        {
+            return Conflict(new { error = "Не удалось удалить выплату." });
+        }
+
+        return NoContent();
     }
 }

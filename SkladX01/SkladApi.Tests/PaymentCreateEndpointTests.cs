@@ -238,6 +238,7 @@ public class PaymentCreateEndpointTests
             DateTime? date,
             string? comment,
             IReadOnlyList<СоздатьСтрокуНакладнойDto> rows,
+            bool возврат,
             CancellationToken cancellationToken = default) =>
             Task.FromResult(new СозданиеНакладнойРезультат(
                 СозданиеНакладнойСтатус.СделкаНеНайдена));

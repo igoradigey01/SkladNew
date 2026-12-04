@@ -106,11 +106,14 @@ public class ОтпущенныйТоварRepository : IОтпущенныйТ�
         DateTime? date,
         string? comment,
         IReadOnlyList<СоздатьСтрокуНакладнойDto> rows,
+        bool возврат,
         CancellationToken cancellationToken = default)
     {
         var дата = date ?? DateTime.Now;
         var uetr = Guid.NewGuid();
-        var номер = "О-" + uetr.ToString("N")[^6..].ToUpperInvariant();
+        var префикс = возврат ? "В-" : "О-";
+        var номер = префикс + uetr.ToString("N")[^6..].ToUpperInvariant();
+        var тип = возврат ? 6 : 1;
         var комментарий = string.IsNullOrWhiteSpace(comment) ? null : comment.Trim();
 
         await using var connection = new SqlConnection(_connectionString);
@@ -185,13 +188,17 @@ public class ОтпущенныйТоварRepository : IОтпущенныйТ�
                     transaction,
                     cancellationToken: cancellationToken));
 
-            var lines = rows.Select(row => new
+            var lines = rows.Select(row =>
             {
-                row.НоменклатураId,
-                row.Количество,
-                row.Цена,
-                Sum = Math.Round(
-                    row.Количество * row.Цена, 2, MidpointRounding.AwayFromZero),
+                var количество = возврат ? -row.Количество : row.Количество;
+                return new
+                {
+                    row.НоменклатураId,
+                    row.Цена,
+                    Количество = количество,
+                    Sum = Math.Round(
+                        количество * row.Цена, 2, MidpointRounding.AwayFromZero),
+                };
             }).ToArray();
 
             await connection.ExecuteAsync(
@@ -201,13 +208,14 @@ public class ОтпущенныйТоварRepository : IОтпущенныйТ�
                         ([UETR], [Date], [Type], [КлиентId], [НакладнаяId],
                          [НоменклатураId], [СкладId], [Quantity], [Price], [Sum])
                     VALUES
-                        (@uetr, @дата, 1, @clientId, @invoiceId,
+                        (@uetr, @дата, @тип, @clientId, @invoiceId,
                          @НоменклатураId, @warehouseId, @Количество, @Цена, @Sum)
                     """,
                     lines.Select(line => new
                     {
                         uetr,
                         дата,
+                        тип,
                         clientId,
                         invoiceId,
                         warehouseId,

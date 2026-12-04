@@ -1,0 +1,463 @@
+# SkladApi — бэкенд склада
+
+ASP.NET Core Web API для приложения «Склад»: клиенты, поставщики, склад,
+документы, деньги, аудит, распознавание накладных и настройки LLM.
+Данные — в SQL Server `Sklad_v4.1.1` (+ кадровая `Sklad_v1_HR`).
+
+## Состав решения
+
+Решение — `SkladX01/SkladX01.sln`:
+
+| Проект | Что внутри |
+|--------|------------|
+| `SkladApi` | Web API: `Program.cs`, DI, Identity, Swagger, контроллеры |
+| `SkladDB` | `SkladContext`, 11 EF-моделей `Sklad_v4.1.1`, `IAuditable`, `ICurrentUserService` |
+| `HRDB` | ASP.NET Identity, `ApplicationUser`, `Сотрудник`, `HRContext`, миграции |
+| `EmailService` | SMTP-отправка на MailKit, `EmailSettings`, `IEmailSender` |
+
+`HRDB` зависит только от EF Core и Identity; `SkladDB` от Identity не зависит —
+текущего пользователя для аудита отдаёт `ICurrentUserService`, реализация
+которого живёт в `SkladApi`.
+
+Пакеты: `Microsoft.EntityFrameworkCore.SqlServer` 10.0.15,
+`Microsoft.AspNetCore.Identity.EntityFrameworkCore` 10.0.15 (в `HRDB`),
+`Dapper` 2.1.100 (в `SkladDB`), `MailKit` 4.18.2 (в `EmailService`),
+`Swashbuckle.AspNetCore` 11.0.1, `Microsoft.Extensions.Http.Resilience` 10.11.1
+(Polly v8). Версия `dotnet-ef` 10.0.15 закреплена в
+`SkladX01/.config/dotnet-tools.json`.
+
+## Запуск
+
+Нужен .NET SDK 10 (`net10.0`). Строки подключения **не коммитятся**: `appsettings.json`
+в `.gitignore`, реальные значения — в User Secrets.
+
+```bash
+cd SkladNew/SkladX01/SkladApi
+
+# один раз: строки подключения в User Secrets
+dotnet user-secrets init
+dotnet user-secrets set "ConnectionStrings:SkladDb" \
+  "Server=127.0.0.1,1433;Database=Sklad_v4.1.1;User Id=app_sklad01;Password=<пароль>;TrustServerCertificate=True;"
+dotnet user-secrets set "ConnectionStrings:HRDb" \
+  "Server=127.0.0.1,1433;Database=Sklad_v1_HR;User Id=app_sklad01;Password=<пароль>;TrustServerCertificate=True;"
+
+# сборка и запуск
+cd ..
+dotnet build
+dotnet run --project SkladApi
+```
+
+Swagger: <http://localhost:5240/swagger/index.html>.
+
+Если строк подключения нет, приложение падает с понятным сообщением, а не
+пытается подключиться к `localhost`.
+
+> Если SQL Server запущен на этой же машине (например, контейнер `mssql_dev`),
+> указывайте `Server=127.0.0.1,1433`. Адрес вида `192.168.43.14` — это Wi-Fi
+> интерфейс: при обрыве сети API теряет базу с ошибкой
+> «Network is unreachable 192.168.43.14:1433».
+
+## Сборка и тесты
+
+```bash
+cd SkladNew/SkladX01
+dotnet build SkladX01.sln
+dotnet test  SkladX01.sln --no-build
+```
+
+Тесты — `SkladApi.Tests` и `ShopApi.Tests`.
+
+Запуск API и быстрые проверки:
+
+```bash
+cd SkladNew/SkladX01/SkladApi && dotnet run   # http://localhost:5240
+curl -s 'http://localhost:5240/api/clients?sort=id&dir=asc' | head -c 200
+curl -s 'http://localhost:5240/api/clients/33/marks'
+curl -s 'http://localhost:5240/api/llm/status'
+
+# бенчмарк распознавания: 18 фраз × 3 модели (нужен доступ к Ollama)
+python3 /mnt/developer/VS_Prodject/my_Sclad_v1/SkladNew/scripts/bench-voice.py
+```
+
+## Конфигурация
+
+- `appsettings.json` в `.gitignore`; шаблон всех ключей — `appsettings.example.json`.
+- Секции: `ConnectionStrings`, `Ollama`, `DeepSeek`, `AiRouter`,
+  `EmbeddingBackfill`, `Whisper`, `EmailSettings`.
+- Настройки LLM, заданные из админки, хранятся в `llm-settings.json` (тоже в
+  `.gitignore`, может содержать API-ключ). Файл подключается последним и имеет
+  наивысший приоритет — перекрывает `appsettings.json`, переменные окружения
+  (например, `Ollama__Enabled`) и аргументы командной строки.
+
+## Офлайн-режим и локальная модель (Ollama)
+
+Приложение умеет работать без интернета и без узла Ollama на `ks34`:
+SQL Server и Whisper локальные, а распознавание накладных отключается одним флагом.
+Векторный поиск номенклатуры живёт отдельно — на своём узле эмбеддингов.
+
+Конфигурация Ollama лежит в `appsettings.json` (секция `Ollama`) и читается
+через `IOptionsMonitor<OllamaSettings>`:
+
+```json
+"Ollama": {
+  "Enabled": true,
+  "BaseUrl": "http://10.42.0.100:11434",
+  "Model": "gemma4:e4b",
+  "TimeoutSeconds": 90
+}
+```
+
+`Ollama:Enabled` — переключатель **генерации**. При `false`:
+
+- фасады `SwitchableLocalAiProvider` и `SwitchableLocalNodeHealthProbe`
+  не вызывают Ollama и не ходят в сеть;
+- `POST /api/recognition/parse` отвечает `503`, только если выключены **и**
+  локальная, и облачная модель; при выключенной локальной запрос уходит в
+  DeepSeek.
+
+Клиенты, поставщики, склад, документы, деньги и аудит работают как обычно.
+
+Выключить модель на этой машине:
+
+```bash
+cd SkladNew/SkladX01/SkladApi
+dotnet user-secrets set "Ollama:Enabled" "false"
+```
+
+Включить обратно (нужен доступный узел Ollama):
+
+```bash
+dotnet user-secrets set "Ollama:Enabled" "true"
+dotnet user-secrets set "Ollama:BaseUrl" "http://10.42.0.100:11434"
+```
+
+Облачный fallback DeepSeek тоже требует интернета, поэтому по умолчанию
+выключен (`DeepSeek:Enabled = false`), включается вместе с `DeepSeek:ApiKey`.
+
+### Эмбеддинги (отдельный узел, bge-m3)
+
+Эмбеддинги вынесены в отдельную секцию `Embedding` и отдельный узел Ollama:
+
+```json
+"Embedding": {
+  "Enabled": true,
+  "BaseUrl": "http://bge-m3:11434",
+  "Model": "bge-m3",
+  "TimeoutSeconds": 30,
+  "Dimensions": 1024
+}
+```
+
+Имя секции — **`Embedding`** (единственное число), как в
+`appsettings.Production.json` клиента. `Enabled` и `TimeoutSeconds` можно не
+задавать: по умолчанию `true` и `30`.
+
+Они **не зависят от `Ollama:Enabled`**: выключение локальной генерации не
+отключает векторный поиск. При `Embedding:Enabled=false` или недоступном узле
+фасад `SwitchableEmbeddingService` не ходит в сеть, а `GET /api/nomenclature/search`
+и `/candidates` прозрачно уходят в лексический fallback: сначала поиск по всей
+фразе, затем по отдельным словам (`шайба`, `цинк`, `10`), ранжирование —
+Левенштейн + доля найденных слов. Поэтому строка из накладной («Шайба цинк 10
+ГОСТ 11371-78») всё равно получает варианты, а не пустой селект. Фоновый
+`EmbeddingBackfillService` при этом пропускает циклы.
+
+Модель `bge-m3` даёт вектор из 1024 чисел (`varbinary(4096)`). При смене модели
+или размерности старые векторы перестают попадать в выборку
+(`DATALENGTH <> Embedding:Dimensions × 4`) и пересобираются кнопкой
+«Пересобрать векторы» в админке (`POST /api/nomenclature/embeddings/rebuild`)
+или фоном. Состояние узла и покрытие — `GET /api/nomenclature/embeddings/status`.
+
+**Деплой (эта машина).** Инфраструктура лежит вне git-репозитория:
+
+| Что | Файл / путь |
+|---|---|
+| `bge-m3` (dev) | `/mnt/developer/bge-m3/docker-compose.yml` — сеть `shop-network`, порт только на loopback, данные `/mnt/developer/ollama_bge_data` |
+| `bge-m3` (прод) | `/mnt/developer/bge-m3/docker-compose.release.yml` — сеть `saas-net`, 8 параллельных запросов, данные `/mnt/data/ollama_bge_data` |
+| MS SQL (dev) | `/mnt/developer/mssql-dev/docker-compose.yml` — контейнер `mssql_dev`, том `/mnt/developer/mssql_data`, лимит памяти 4 ГБ |
+| MS SQL (прод) | `/mnt/developer/mssql-dev/docker-compose.release.yml` — `mssql-shared`, 36 ГБ, сеть `saas-net`, порт 1433 не публикуется |
+
+Модель `bge-m3` уже загружена в том, `ollama pull` после обычного перезапуска не
+нужен. Из хоста узел доступен как `http://127.0.0.1:11434`, из контейнеров —
+`http://bge-m3:11434` (контейнер API должен быть в `shop-network`).
+
+**Важно для dev:** `llm-settings.json` имеет приоритет над переменными окружения.
+Если SkladApi запущен на хосте (`dotnet run`), в `Embedding:BaseUrl` должен быть
+`http://127.0.0.1:11434` — имя `bge-m3` с хоста не резолвится. В `llm-settings.json`
+такой адрес и записан; после сохранения настроек из админки проверьте поле
+«Адрес узла эмбеддингов» — при `http://bge-m3:11434` на хосте `embeddings/status`
+покажет `nodeAvailable: false`, и кандидаты будут только лексическими.
+
+MS SQL: `sa` в строке подключения приложения не используется. Логины —
+`app_sklad01` (`db_owner` только в `Sklad_v4.1.1` и `Sklad_v1_HR`),
+`srv_admin` (создание клиентских баз), `srv_backup` (только `BACKUP DATABASE`);
+пароли — в `/mnt/developer/mssql-dev/.env` (chmod 600), строка подключения
+приложения — в user-secrets (`dotnet user-secrets list`). Подробности —
+`/mnt/developer/mssql-dev/README.md`.
+
+Таймауты генерации берутся из настроек: у Ollama — `AddTimeout(TimeoutSeconds)`,
+у DeepSeek — попытка `TimeoutSeconds`, весь запрос с учётом одного ретрая —
+`TimeoutSeconds * 2` (диапазон 5–300).
+
+## Управление LLM из админки (API)
+
+Настройки меняются из UI (`Админ → LLM`) и применяются без перезапуска:
+`PUT` пишет `llm-settings.json` и перечитывает конфигурацию.
+
+| Метод | Назначение |
+|---|---|
+| `GET /api/llm/status` | снимок: локальная модель, облако, интернет, `state` |
+| `GET /api/llm/settings` | эффективные настройки (API-ключ наружу не отдаётся) |
+| `PUT /api/llm/settings` | сохранить настройки и перечитать конфигурацию |
+| `POST /api/llm/test` | принудительная проверка связи |
+
+`state` принимает значения `local`, `cloud`, `internet`, `offline`, `disabled`.
+Статус кешируется на 10 секунд; интернет проверяется по адресу
+`DeepSeek:BaseUrl` (при пустом — по `https://api.deepseek.com`), любой
+HTTP-ответ считается признаком доступной сети.
+
+Изменения настроек пишутся в журнал аудита (`EntityType=LlmSettings`,
+`Action=Update`), API-ключ в аудит не попадает.
+
+Описание UI-индикатора и страницы «Админ → LLM» — в документации фронтенда
+`/mnt/developer/wsv3/README.md`.
+
+## Identity и миграции
+
+```bash
+cd SkladNew/SkladX01
+
+# применить схему Identity к Sklad_v1_HR
+dotnet tool restore
+dotnet tool run dotnet-ef database update \
+  --project HRDB --startup-project SkladApi --context HRContext
+
+# пересоздать идемпотентный SQL-скрипт после изменения модели
+dotnet tool run dotnet-ef migrations script --idempotent \
+  --project HRDB --startup-project SkladApi --context HRContext \
+  -o ../db/sklad_v1_hr/create-identity-tables.sql
+```
+
+`SkladContext` намеренно **не** управляется миграциями: схема `Sklad_v4.1.1`
+создаётся SQL-скриптами, а EF-модели только читают и пишут данные. Скрипты и
+описание БД — в `../db/sklad_v4_1` и `../README.md`.
+
+## Основные группы API
+
+| Маршрут | Назначение |
+|---|---|
+| `/api/health` | диагностика подключения к SQL Server |
+| `/api/clients` | клиенты, сделки, накладные, платежи, возвраты |
+| `/api/suppliers` | поставщики, сделки, приходы, выплаты, возвраты |
+| `/api/nomenclature` | номенклатура, поиск, кандидаты, эмбеддинги |
+| `/api/references` | справочники: типы, группы, виды номенклатуры |
+| `/api/warehouses` | склады |
+| `/api/invoice` | разбор продиктованного/введённого текста накладной |
+| `/api/recognition` | распознавание накладной по фото и/или аудио |
+| `/api/audit` | журнал аудита |
+| `/api/storefront` | витрина веб-магазина (номенклатура) |
+| `/api/llm` | статус и настройки LLM |
+
+## Маршруты API
+
+### Клиенты и сделки
+
+```text
+GET  /api/clients?phone=&alias=&city=&q=&sort=&dir=&activeOnly=
+GET  /api/clients/{id}
+GET  /api/clients/{id}/summary
+GET  /api/clients/{id}/marks
+POST /api/clients/{id}/marks                         { "дата"?: ISO, "комментарий"?: string }
+GET  /api/clients/marks/{dealId:guid}/products
+POST /api/clients/marks/{dealId:guid}/products       { "дата"?, "комментарий"?, "строки": [...] }
+GET  /api/clients/marks/{dealId:guid}/payments
+POST /api/clients/marks/{dealId:guid}/payments       { "сумма", "дата"?, "способОплаты"?, "номерДокумента"?, "комментарий"? }
+GET  /api/clients/marks/{dealId:guid}/products/{id:int}/rows
+PUT  /api/clients/marks/{dealId:guid}/products/{id:int}   { "строки": [{ "id", "количество", "цена" }] }
+PUT  /api/clients/marks/{dealId:guid}/payments/{id:int}   { "сумма": number }
+DELETE /api/clients/marks/{dealId:guid}/products/{id:int}
+DELETE /api/clients/marks/{dealId:guid}/payments/{id:int}
+POST /api/clients/voice-search                       { "rawText": "..." }
+```
+
+`id` сделки — **Guid** (`Сделка.КодСделки`), в URL параметр называется `dealId`.
+Номер `НомерСделки` (`R-000151`) выдаёт последовательность `seq_НомерСделки`
+через DEFAULT — в запросе его не передают. Неизвестный клиент в `POST` даёт 404.
+
+### Поставщики
+
+```text
+GET    /api/suppliers?...
+GET    /api/suppliers/{id:int}
+GET    /api/suppliers/{id:int}/summary
+GET    /api/suppliers/{id:int}/deals
+GET    /api/suppliers/deals/{dealId:guid}/products
+GET    /api/suppliers/deals/{dealId:guid}/payments
+POST   /api/suppliers/deals/{dealId:guid}/receipts           приход (dbo.Приход, Type=1; возврат — Type=6, префикс ВП-)
+POST   /api/suppliers/deals/{dealId:guid}/payments           выплата (OperationType=2; возврат от поставщика — 1)
+GET    /api/suppliers/deals/{dealId:guid}/receipts/{receiptId:guid}/rows
+PUT    /api/suppliers/deals/{dealId:guid}/receipts/{receiptId:guid}
+PUT    /api/suppliers/deals/{dealId:guid}/payments/{id:int}
+DELETE /api/suppliers/deals/{dealId:guid}/receipts/{receiptId:guid}
+DELETE /api/suppliers/deals/{dealId:guid}/payments/{id:int}
+```
+
+### Номенклатура и справочники
+
+```text
+GET  /api/nomenclature?q=&limit=                       активная номенклатура
+GET  /api/nomenclature/quick-search?q=&limit=          SQL LIKE, без Ollama
+GET  /api/nomenclature/references
+GET  /api/nomenclature/next-code                       следующий свободный код НМ-00042
+GET  /api/nomenclature/{id:int}/last-price?supplierId= последняя закупка: свой поставщик → любой → карточка
+GET  /api/nomenclature/kinds/{видId:int}/characteristics
+GET  /api/nomenclature/candidates?q=&limit=            косинус Ollama + Левенштейн
+POST /api/nomenclature/candidates/batch                кандидаты сразу для N позиций
+POST /api/nomenclature                                 создание (400 — валидация, 409 — дубль кода)
+POST /api/nomenclature/embeddings/rebuild              пересчёт векторов
+GET  /api/references/{types|groups|kinds}
+```
+
+Два разных поиска номенклатуры: **клавиатура** → `quick-search` (LIKE по
+`Код/Артикул/Название`, `TOP 15`, без ИИ); **голос** → `candidates` (вектор +
+Левенштейн для опечаток и синонимов).
+
+### Прочее
+
+```text
+GET  /api/health
+GET  /api/audit/{entityType}/{entityId}?limit=50       invoice | payment | supplier-invoice | supplier-payment | llm
+POST /api/recognition/parse                             multipart: image и/или text (+ audio — устаревший канал)
+POST /api/recognition/parse-async                       multipart: image + text + connectionId → 202 { jobId }; SignalR /hubs/parsing
+GET  /api/warehouses
+GET  /api/storefront/...
+GET/PUT /api/llm/...                                   см. «Управление LLM из админки»
+```
+
+Текст с клавиатуры и фото разбирает один и тот же `POST /api/recognition/parse`
+(локальная модель → DeepSeek). Серверного сопоставления с номенклатурой нет:
+`productId` в ответе не приходит, страница сама подбирает кандидатов через
+`/api/nomenclature/candidates/batch`, товар подтверждает человек. Старый
+`POST /api/invoice/parse-voice` с авто-сопоставлением удалён.
+
+## DTO и JSON
+
+Ключи приходят в camelCase, кириллица сохраняется:
+
+| DTO | Поля в JSON |
+|---|---|
+| `КлиентDto` | `id`, `псевдоним`, `фио`, `телефон`, `город`, `пределКредита`, `активен` |
+| `КлиентSummaryDto` | `клиентId`, `псевдоним`, `пределКредита`, `активен`, `сделок`, `активныхСделок`, `отгружено`, `оплачено`, `долг`, `переплата`, `превышенЛимит` |
+| `МеткаРасчетDto` | `id` (Guid-строка), `номер`, `долг`, `комментарий` |
+| `ОтпущенныйТоварDto` | `id`, `номер`, `дата`, `сумма`, `сделкаId` |
+| `ПринятыеДеньгиDto` | `id`, `дата`, `сумма`, `сделкаId` |
+
+## Приёмка накладной по фото и тексту
+
+`POST /api/recognition/parse` (`multipart/form-data`):
+
+- `image` — JPEG/PNG/WebP/GIF/BMP до 15 МБ, `text` — до 4000 символов «что
+  фактически приняли», `audio` — необязательный устаревший канал (WAV 16 кГц,
+  моно, 16 бит до 10 МБ; webm/opus → 415). Нужен хотя бы один из `image`/`text`.
+- Если `text` передан — он идёт в разбор как есть, Whisper не вызывается; если
+  текста нет, а аудио есть — речь распознаётся локально (`Whisper.net`, модель
+  `Models/ggml-base.bin`, настройка `Whisper:ModelPath`; без модели — 503).
+- Картинку и текст разбирает `Ollama:Model` (`gemma4:e4b`); схема ответа —
+  ` JSON Schema.md`, всё передаётся в `format`, `think: false`.
+- Ответ — шапка документа (`document_number`, `document_date`, `supplier_name`,
+  `general_comment`) и `items[]` с `name` / `unit` / `price` / `qty_doc` /
+  `qty_fact` / `is_extra` / `item_comment` (snake_case, `ParsedDocumentDto`).
+- `qty_fact` считает модель: нет упоминания → `qty_doc`; другое число из текста
+  → расхождение в `item_comment`; товар не с фото → `qty_doc = 0`, `is_extra = true`.
+- Коды: 400 — нет ни фото, ни текста или текст длиннее 4000; 413 — размер;
+  415 — формат; 502 — Ollama или невалидный JSON; 503 — нет модели Whisper
+  (только аудиоканал) или модель отключена; 504 — таймаут.
+
+## Технические ограничения ИИ (Ollama, Whisper, фото)
+
+Каждый пункт — причина уже случившегося дефекта; проверять до правки кода
+распознавания, эмбеддингов и работы с изображениями.
+
+**Формат ответа модели**
+
+- В `format` передаётся **JSON Schema**, а не `format: "json"`. Без схемы модель
+  отдаёт один объект вместо массива или теряет шапку документа, и разбор молча
+  возвращает пустой результат. Union-типы `["string","null"]` Ollama 0.40.13
+  принимает.
+- `think: false` для `gemma4`: без флага модель тратит ~2450 символов на блок
+  рассуждений (7.6 с вместо 2–6 с).
+- Промты (`парсер.md`, `Whisper.md`) и схема (` JSON Schema.md`) **продублированы
+  в коде** — `Services/RecognitionPrompts.cs`. Сервер не читает `_hubx01`, поэтому
+  правка спеки в хабе требует синхронной правки кода.
+
+**Голос**
+
+- `Whisper.net` регистрируется как **singleton** (`WhisperTranscriber`). Создание
+  `WhisperFactory.FromPath` на каждый запрос читает модель (142 МБ) заново:
+  первый запрос 10.5 с, повтор с singleton — 2.5 с.
+- Ollama `/api/chat` **игнорирует** поле `audio` («no audio was provided») —
+  голос без Whisper не распознаётся.
+- Сервер принимает только WAV PCM 16 кГц, моно, 16 бит (`WavFormat`). Браузерный
+  `MediaRecorder` отдаёт webm/opus, `ffmpeg` на сервере нет → 415 с просьбой
+  сконвертировать. Конвертация живёт на клиенте (`wsv3`, `shared/wav-encoder.ts`).
+- Модель `Models/ggml-base.bin` (142 МБ) в git не хранится; команда скачивания —
+  `SkladNew/docs/help/deploy.md`.
+
+**Изображения**
+
+- `SixLabors.ImageSharp` **не использовать**: 4.x требует коммерческую лицензию
+  и роняет `dotnet build -c Release`, 3.1.12 идёт с уязвимостями (NU1902/NU1903).
+  Декодирование не нужно — формат проверяется по сигнатуре (`ImageSignature`:
+  JPEG, PNG, WebP, GIF, BMP), HEIC/HEIF → 415.
+
+**Сопоставление с номенклатурой**
+
+- Порог Левенштейна — **75%**. При 50% ложные срабатывания («балка 100х100» →
+  «болт…100»).
+- Если числа есть и в названии, и в номенклатуре, но не пересекаются — кандидат
+  отбрасывается (иначе «гвозди 2,5х50» → «Гвозди 50»).
+- Числа извлекать регуляркой `\d+`: «4.2х75» → 4, 2, 75, а не 4275.
+- Модель путает размер с количеством («шайба 10, 100 штук» → qty=10) — лечится
+  few-shot примерами в промте, не кодом. В JSON-режиме модель может вернуть
+  `null` вместо `qty_doc`/`qty_fact` (текст без числа) —
+  `RecognitionDocumentParser` считает это нулём, а страница подставляет
+  количество 1, чтобы строку можно было сохранить.
+- `candidates` — один запрос на позицию: 20 позиций = 20 вызовов Ollama и чтений
+  таблицы векторов. Для накладной используйте `POST /candidates/batch`: один вызов
+  эмбеддингов (`/api/embed` принимает массив) и одно чтение векторов на весь
+  документ; лимит — 100 позиций, пустые запросы отбрасываются. Фронт режет
+  документ на пачки по 100 строк, поэтому накладная крупнее лимита не теряет
+  кандидатов целиком.
+- Цена в приходе: распознанная из накладной не перезаписывается; если она 0 —
+  `GET /api/nomenclature/{id}/last-price` (свой поставщик → любой → карточка).
+  Возвраты (`Type = 6`), нулевые цены и количества не учитываются.
+- Качество `candidates` зависит от заполненной колонки `[Вектор]`
+  (`POST /api/nomenclature/embeddings/rebuild`); новые позиции получают вектор
+  в `Create` и добираются `EmbeddingBackfillService`.
+- Размерность вектора задаётся `Embedding:Dimensions` и должна совпадать с
+  моделью (`bge-m3` = 1024). `OllamaEmbeddingService` проверяет длину ответа и
+  падает с понятной ошибкой, если модель вернула другое число измерений.
+  При смене модели — пересобрать векторы кнопкой в админке или дождаться
+  `EmbeddingBackfillService`: старые векторы отсекаются по `DATALENGTH`.
+- Колонка `[Вектор]` — `varbinary(4096)` (1024 float × 4 байта). Расширение до
+  большего размера безопасно: `ALTER COLUMN` не теряет данные, скрипт —
+  `db/sklad_v4_1/alter-nomenclature-vector.sql`.
+
+**Коды ошибок**
+
+- Локальная модель недоступна → `502` (не 500). Модель выключена
+  (`Ollama:Enabled=false`) → `503` с понятным текстом.
+- Узел эмбеддингов недоступен → `502`, сервис эмбеддингов выключен
+  (`Embedding:Enabled=false`) → `503`.
+
+## Чего в проекте нет
+
+- эндпоинтов создания/изменения клиента, JWT/логина, CORS в `SkladApi`;
+- остатков в API (номенклатура есть, остатков — нет);
+- полей статуса (`draft`, «изменено») в DTO;
+- сохранения результата распознавания: эндпоинт только возвращает позиции.
+
+## Документация
+
+- Схемы БД, версии и развёртывание — `../README.md`.
+- Витрина веб-магазина — `SkladX01/ShopApi/README.md`.
+- Фронтенд — `/mnt/developer/wsv3/README.md`.

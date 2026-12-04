@@ -76,6 +76,38 @@ public class NomenclatureEmbeddingSyncTests
     }
 
     [Fact]
+    public async Task Search_falls_back_to_lexical_when_vector_search_is_disabled()
+    {
+        var embeddings = new FakeEmbeddingService
+        {
+            IsAvailable = false,
+            OnEmbedding = _ => throw new InvalidOperationException("сеть запрещена"),
+        };
+        var repository = new FakeNomenclatureRepository
+        {
+            QuickRows =
+            [
+                new НоменклатураQuickDto
+                {
+                    Id = 11,
+                    Код = "НМ-00011",
+                    Название = "Плёнка стрейч 500мм",
+                    ЕдИзм = "рул",
+                    ЦенаПродажная = 100,
+                },
+            ],
+        };
+        var controller = Create(repository, embeddings);
+
+        var result = await controller.Search("плёнка стрейч", 5, default);
+
+        var ok = Assert.IsType<OkObjectResult>(result);
+        var json = JsonSerializer.Serialize(ok.Value, Json);
+        Assert.Contains("\"Id\":11", json);
+        Assert.Contains("Плёнка стрейч 500мм", json);
+    }
+
+    [Fact]
     public async Task Create_writes_vector_for_new_item()
     {
         var embeddings = new FakeEmbeddingService();
@@ -123,6 +155,10 @@ public class NomenclatureEmbeddingSyncTests
 
     private sealed class FakeEmbeddingService : IEmbeddingService
     {
+        public bool IsAvailable { get; init; } = true;
+
+        public int Dimensions => 768;
+
         public Func<string, float[]>? OnEmbedding { get; set; }
 
         public Task<float[]> GetEmbeddingAsync(
@@ -148,8 +184,14 @@ public class NomenclatureEmbeddingSyncTests
         public Task<IReadOnlyList<НоменклатураВекторDto>> GetWithVectorAsync() =>
             Task.FromResult(WithVector);
 
+        public Task<(int Total, int WithVector)> GetVectorStatsAsync() =>
+            Task.FromResult((0, 0));
+
         public Task<IReadOnlyList<НоменклатураQuickDto>> QuickSearchAsync(
             string query, int limit) => Task.FromResult(QuickRows);
+
+        public Task<IReadOnlyList<НоменклатураQuickDto>> QuickSearchAnyAsync(
+            IReadOnlyList<string> terms, int limit) => Task.FromResult(QuickRows);
 
         public Task<int> CreateAsync(СоздатьНоменклатуруRequest request) =>
             Task.FromResult(CreatedId);

@@ -5,6 +5,10 @@ namespace SkladApi.Tests;
 /// <summary>Заглушка эмбеддингов для тестов: не ходит в Ollama, отдаёт 768-вектор.</summary>
 internal sealed class StubEmbeddingService : IEmbeddingService
 {
+    public bool IsAvailable => true;
+
+    public int Dimensions => 768;
+
     public Task<float[]> GetEmbeddingAsync(
         string text,
         CancellationToken cancellationToken = default) =>

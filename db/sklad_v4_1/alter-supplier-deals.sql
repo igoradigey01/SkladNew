@@ -163,7 +163,7 @@ BEGIN
         INNER JOIN dbo.СделкаПоставщика AS s
             ON s.КодСделки = i.КодСделкиПоставщика
         WHERE s.ПоставщикId <> i.ПоставщикId
-           OR i.Type <> 1
+           OR i.Type NOT IN (1, 6)
     )
     BEGIN
         ROLLBACK TRANSACTION;

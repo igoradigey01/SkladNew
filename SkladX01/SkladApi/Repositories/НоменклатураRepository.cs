@@ -1,6 +1,8 @@
 using Dapper;
 using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Options;
 using SkladApi.Dtos;
+using SkladApi.Services;
 
 namespace SkladApi.Repositories;
 
@@ -9,9 +11,13 @@ public class НоменклатураRepository : IНоменклатураRepos
     private const string ConnectionStringKey = "SkladDb";
 
     private readonly string _connectionString;
+    private readonly IOptionsMonitor<EmbeddingSettings> _embeddings;
 
-    public НоменклатураRepository(IConfiguration configuration)
+    public НоменклатураRepository(
+        IConfiguration configuration,
+        IOptionsMonitor<EmbeddingSettings> embeddings)
     {
+        _embeddings = embeddings;
         _connectionString = configuration.GetConnectionString(ConnectionStringKey)
             ?? throw new InvalidOperationException(
                 $"Строка подключения '{ConnectionStringKey}' не задана. " +
@@ -24,6 +30,10 @@ public class НоменклатураRepository : IНоменклатураRepos
                 "Задайте её через dotnet user-secrets или переменные окружения.");
         }
     }
+
+    /// <summary>Ожидаемый размер вектора в байтах: bge-m3 1024 × 4 = 4096.</summary>
+    private int ExpectedVectorBytes =>
+        Math.Clamp(_embeddings.CurrentValue.Dimensions * sizeof(float), 1024, 8000);
 
     public async Task<IReadOnlyList<НоменклатураDto>> GetActiveAsync()
     {
@@ -45,9 +55,17 @@ public class НоменклатураRepository : IНоменклатураRepos
 
     public async Task EnsureVectorColumnAsync()
     {
-        const string sql = """
+        var bytes = ExpectedVectorBytes;
+
+        // bytes — целое из конфигурации, ограничено Math.Clamp; подстановка в DDL безопасна.
+        var sql = $"""
             IF COL_LENGTH('dbo.Номенклатура', 'Вектор') IS NULL
-                ALTER TABLE dbo.[Номенклатура] ADD [Вектор] varbinary(3072) NULL;
+                ALTER TABLE dbo.[Номенклатура] ADD [Вектор] varbinary({bytes}) NULL;
+            ELSE IF (SELECT [max_length]
+                     FROM sys.columns
+                     WHERE [object_id] = OBJECT_ID('dbo.Номенклатура')
+                       AND [name] = 'Вектор') < {bytes}
+                ALTER TABLE dbo.[Номенклатура] ALTER COLUMN [Вектор] varbinary({bytes}) NULL;
             """;
 
         await using var connection = new SqlConnection(_connectionString);
@@ -60,12 +78,13 @@ public class НоменклатураRepository : IНоменклатураRepos
             SELECT [Id] AS Id, [Название] AS Название
             FROM dbo.[Номенклатура]
             WHERE [Активен] = 1
-              AND ([Вектор] IS NULL OR DATALENGTH([Вектор]) <> 3072)
+              AND ([Вектор] IS NULL OR DATALENGTH([Вектор]) <> @bytes)
             ORDER BY [Id]
             """;
 
         await using var connection = new SqlConnection(_connectionString);
-        var rows = await connection.QueryAsync<НоменклатураВекторDto>(sql);
+        var rows = await connection.QueryAsync<НоменклатураВекторDto>(
+            sql, new { bytes = ExpectedVectorBytes });
 
         return rows.ToList();
     }
@@ -78,14 +97,31 @@ public class НоменклатураRepository : IНоменклатураRepos
             FROM dbo.[Номенклатура]
             WHERE [Активен] = 1
               AND [Вектор] IS NOT NULL
-              AND DATALENGTH([Вектор]) = 3072
+              AND DATALENGTH([Вектор]) = @bytes
             ORDER BY [Id]
             """;
 
         await using var connection = new SqlConnection(_connectionString);
-        var rows = await connection.QueryAsync<НоменклатураВекторDto>(sql);
+        var rows = await connection.QueryAsync<НоменклатураВекторDto>(
+            sql, new { bytes = ExpectedVectorBytes });
 
         return rows.ToList();
+    }
+
+    public async Task<(int Total, int WithVector)> GetVectorStatsAsync()
+    {
+        const string sql = """
+            SELECT COUNT(*) AS Total,
+                   ISNULL(SUM(CASE WHEN DATALENGTH([Вектор]) = @bytes THEN 1 ELSE 0 END), 0) AS WithVector
+            FROM dbo.[Номенклатура]
+            WHERE [Активен] = 1
+            """;
+
+        await using var connection = new SqlConnection(_connectionString);
+        var row = await connection.QuerySingleAsync<ВекторСтатистика>(
+            sql, new { bytes = ExpectedVectorBytes });
+
+        return (row.Total, row.WithVector);
     }
 
     public async Task UpdateVectorAsync(int id, byte[] vector)
@@ -130,6 +166,60 @@ public class НоменклатураRepository : IНоменклатураRepos
         });
 
         return rows.ToList();
+    }
+
+    /// <summary>
+    /// Поиск по каждому слову отдельно: распознанная строка «Шайба цинк 10
+    /// ГОСТ 11371-78» не находится целиком, но находится по «шайб» и «цинк».
+    /// «ё» в названии приравнивается к «е», чтобы «плен» находил «Плёнка».
+    /// </summary>
+    public async Task<IReadOnlyList<НоменклатураQuickDto>> QuickSearchAnyAsync(
+        IReadOnlyList<string> terms, int limit)
+    {
+        if (terms.Count == 0)
+        {
+            return [];
+        }
+
+        const string sql = """
+            SELECT TOP (@limit)
+                   n.[Id]              AS Id,
+                   n.[Код]             AS Код,
+                   n.[Артикул]         AS Артикул,
+                   n.[Название]        AS Название,
+                   e.[Сокращение]      AS ЕдИзм,
+                   n.[ЦенаЗакупочная]  AS ЦенаЗакупочная,
+                   n.[ЦенаПродажная]   AS ЦенаПродажная
+            FROM dbo.[Номенклатура] AS n
+            JOIN dbo.[ЕдИзмерения] AS e ON e.[Id] = n.[БазоваяЕдИзмId]
+            WHERE n.[Активен] = 1
+              AND (n.[Код] LIKE @contains ESCAPE '\'
+                   OR n.[Артикул] LIKE @contains ESCAPE '\'
+                   OR REPLACE(REPLACE(n.[Название], 'ё', 'е'), 'Ё', 'Е')
+                      LIKE @contains ESCAPE '\')
+            ORDER BY n.[Название]
+            """;
+
+        var found = new Dictionary<int, НоменклатураQuickDto>();
+        var perTerm = Math.Clamp(limit * 10, 20, 100);
+
+        await using var connection = new SqlConnection(_connectionString);
+
+        foreach (var term in terms.Take(8))
+        {
+            var rows = await connection.QueryAsync<НоменклатураQuickDto>(sql, new
+            {
+                limit = perTerm,
+                contains = $"%{EscapeLike(term)}%",
+            });
+
+            foreach (var row in rows)
+            {
+                found.TryAdd(row.Id, row);
+            }
+        }
+
+        return found.Values.ToList();
     }
 
     public async Task<string> GetNextCodeAsync()
@@ -467,5 +557,13 @@ public class НоменклатураRepository : IНоменклатураRepos
     {
         public int ХарактеристикаId { get; set; }
         public string Значение { get; set; } = null!;
+    }
+
+    // Dapper не умеет маппить в ValueTuple — только в класс.
+    private sealed class ВекторСтатистика
+    {
+        public int Total { get; set; }
+
+        public int WithVector { get; set; }
     }
 }

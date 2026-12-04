@@ -562,6 +562,7 @@ GO
      3 — выпуск собственного производства
      4 — перемещение между складами
      5 — инвентаризационная прибавка
+      6 — возврат поставщику (отрицательные Quantity и Sum)
 
    Количество и цена — в основной единице измерения (ЕдИзмерения).
    Упаковочных единиц нет: см. раздел «Почему без упаковки» в database-schema.md.
@@ -591,9 +592,9 @@ CREATE TABLE dbo.Приход
         REFERENCES dbo.Номенклатура (Id) ON UPDATE CASCADE ON DELETE NO ACTION,
     CONSTRAINT FK_Приход_Склад FOREIGN KEY (СкладId)
         REFERENCES dbo.Склад (Id) ON UPDATE CASCADE ON DELETE NO ACTION,
-    CONSTRAINT CK_Приход_Quantity CHECK (Quantity > 0),
-    CONSTRAINT CK_Приход_Price CHECK (Price >= 0),
-    CONSTRAINT CK_Приход_Sum CHECK (Sum >= 0)
+    -- Quantity и Sum знаковые: отрицательные строки — возврат поставщику
+    CONSTRAINT CK_Приход_Quantity CHECK (Quantity <> 0),
+    CONSTRAINT CK_Приход_Price CHECK (Price >= 0)
 );
 GO
 
@@ -606,6 +607,11 @@ GO
      3 — списание / брак
      4 — перемещение между складами
      5 — инвентаризационная убыль
+     6 — возврат от клиента (отрицательные Quantity и Sum)
+
+   Для возврата от клиента (Type = 6) количество и сумма хранятся
+   отрицательными: строка уменьшает «Отгружено» в vw_БалансСделки и
+   увеличивает остаток на складе без правки представлений.
    ------------------------------------------------------------------------- */
 CREATE TABLE dbo.Расход
 (
@@ -632,9 +638,9 @@ CREATE TABLE dbo.Расход
         REFERENCES dbo.Номенклатура (Id) ON UPDATE CASCADE ON DELETE NO ACTION,
     CONSTRAINT FK_Расход_Склад FOREIGN KEY (СкладId)
         REFERENCES dbo.Склад (Id) ON UPDATE CASCADE ON DELETE NO ACTION,
-    CONSTRAINT CK_Расход_Quantity CHECK (Quantity > 0),
-    CONSTRAINT CK_Расход_Price CHECK (Price >= 0),
-    CONSTRAINT CK_Расход_Sum CHECK (Sum >= 0)
+    -- Quantity и Sum знаковые: отрицательные строки — возврат от клиента
+    CONSTRAINT CK_Расход_Quantity CHECK (Quantity <> 0),
+    CONSTRAINT CK_Расход_Price CHECK (Price >= 0)
 );
 GO
 
