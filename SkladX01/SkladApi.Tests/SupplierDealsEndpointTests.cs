@@ -151,6 +151,7 @@ public class SupplierDealsEndpointTests
                     Id = 127,
                     НоменклатураId = 5,
                     Номенклатура = "ДСП 16 мм",
+                    Единица = "лист",
                     Количество = 3,
                     Цена = 100,
                     Сумма = 300,
@@ -167,6 +168,7 @@ public class SupplierDealsEndpointTests
         var rows = Assert.IsAssignableFrom<IReadOnlyList<СтрокаПриходаDto>>(ok.Value);
         Assert.Single(rows);
         Assert.Equal("ДСП 16 мм", rows[0].Номенклатура);
+        Assert.Equal("лист", rows[0].Единица);
     }
 
     [Fact]
