@@ -84,11 +84,13 @@ public class ПолученныйТоварRepository : IПолученныйТ�
             SELECT i.[Id] AS Id,
                    i.[НоменклатураId] AS НоменклатураId,
                    n.[Название] AS Номенклатура,
+                   ISNULL(e.[Сокращение], N'') AS Единица,
                    i.[Quantity] AS Количество,
                    i.[Price] AS Цена,
                    i.[Sum] AS Сумма
             FROM dbo.[Приход] AS i
             INNER JOIN dbo.[Номенклатура] AS n ON n.[Id] = i.[НоменклатураId]
+            LEFT JOIN dbo.[ЕдИзмерения] AS e ON e.[Id] = n.[БазоваяЕдИзмId]
             WHERE i.[UETR] = @receiptId
             ORDER BY i.[Id]
             """;
