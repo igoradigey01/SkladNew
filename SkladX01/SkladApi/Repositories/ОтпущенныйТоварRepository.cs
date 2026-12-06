@@ -84,11 +84,13 @@ public class ОтпущенныйТоварRepository : IОтпущенныйТ�
             SELECT r.[Id] AS Id,
                    r.[НоменклатураId] AS НоменклатураId,
                    n.[Название] AS Номенклатура,
+                   ISNULL(e.[Сокращение], N'') AS Единица,
                    r.[Quantity] AS Количество,
                    r.[Price] AS Цена,
                    r.[Sum] AS Сумма
             FROM dbo.[Расход] AS r
             INNER JOIN dbo.[Номенклатура] AS n ON n.[Id] = r.[НоменклатураId]
+            LEFT JOIN dbo.[ЕдИзмерения] AS e ON e.[Id] = n.[БазоваяЕдИзмId]
             WHERE r.[НакладнаяId] = @invoiceId
             ORDER BY r.[Id]
             """;
