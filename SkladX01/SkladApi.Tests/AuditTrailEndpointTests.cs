@@ -468,7 +468,7 @@ public class AuditTrailEndpointTests
             Task.FromResult<IReadOnlyList<МеткаРасчетDto>>([]);
 
         public Task<МеткаРасчетDto> CreateAsync(
-            int clientId, DateTime? date, string? comment) =>
+            int clientId, DateTime? date, string? comment, string? number = null) =>
             Task.FromResult(new МеткаРасчетDto());
     }
 

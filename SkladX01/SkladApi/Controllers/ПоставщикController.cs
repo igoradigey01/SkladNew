@@ -6,6 +6,7 @@ using SkladApi.Repositories;
 using SkladApi.Services;
 using SkladDB.Data;
 using SkladDB.Models;
+using System.Text.RegularExpressions;
 
 namespace SkladApi.Controllers;
 
@@ -93,6 +94,71 @@ public class ПоставщикController : ControllerBase
         var deals = await _сделкаПоставщикаRepository.GetBySupplierIdAsync(id);
 
         return Ok(deals);
+    }
+
+    /// <summary>Создаёт новую сделку поставщика (поставку).</summary>
+    [HttpPost("{id:int}/deals")]
+    public async Task<ActionResult<СделкаПоставщикаDto>> CreateDeal(
+        int id,
+        [FromBody] CreateDealRequest? request)
+    {
+        var supplier = await _поставщикRepository.GetByIdAsync(id);
+        if (supplier is null)
+        {
+            return NotFound(new { error = "supplier not found", supplierId = id });
+        }
+
+        var number = string.IsNullOrWhiteSpace(request?.Номер)
+            ? null
+            : request.Номер.Trim();
+
+        if (number is not null)
+        {
+            if (number.Length > 20)
+            {
+                return BadRequest(new
+                {
+                    error = "Номер сделки длиннее 20 символов.",
+                });
+            }
+
+            // R-000000/P-000000 выдают последовательности БД: ручной ввод сломал бы нумерацию.
+            if (Regex.IsMatch(number, @"^(R|P)-\d{6}$", RegexOptions.IgnoreCase))
+            {
+                return BadRequest(new
+                {
+                    error = "Номер вида R-000000 или P-000000 выдаётся автоматически. " +
+                            "Оставьте поле пустым или укажите другой номер.",
+                });
+            }
+        }
+
+        var comment = string.IsNullOrWhiteSpace(request?.Комментарий)
+            ? null
+            : request.Комментарий.Trim();
+
+        if (comment?.Length > 500)
+        {
+            return BadRequest(new
+            {
+                error = "Комментарий длиннее 500 символов.",
+            });
+        }
+
+        try
+        {
+            var deal = await _сделкаПоставщикаRepository.CreateAsync(
+                id, request?.Дата, comment, number);
+
+            return Created($"/api/suppliers/{id}/deals/{deal.Id}", deal);
+        }
+        catch (SqlException exception) when (exception.Number is 2601 or 2627)
+        {
+            return Conflict(new
+            {
+                error = "Сделка с таким номером уже существует.",
+            });
+        }
     }
 
     [HttpGet("deals/{dealId:guid}/products")]

@@ -46,4 +46,49 @@ public class СделкаПоставщикаRepository : IСделкаПост�
 
         return deals.ToList();
     }
+
+    public async Task<СделкаПоставщикаDto> CreateAsync(
+        int supplierId,
+        DateTime? date,
+        string? comment,
+        string? number = null)
+    {
+        const string sqlWithGeneratedNumber = """
+            INSERT INTO dbo.[СделкаПоставщика]
+                ([КодСделки], [ПоставщикId], [Дата], [Комментарий])
+            OUTPUT INSERTED.[КодСделки] AS Id,
+                   INSERTED.[НомерСделки] AS Номер,
+                   CAST(0 AS decimal(18, 2)) AS Долг,
+                   INSERTED.[Комментарий] AS Комментарий
+            VALUES (NEWID(), @supplierId, ISNULL(@date, GETDATE()), @comment)
+            """;
+
+        const string sqlWithNumber = """
+            INSERT INTO dbo.[СделкаПоставщика]
+                ([КодСделки], [НомерСделки], [ПоставщикId], [Дата], [Комментарий])
+            OUTPUT INSERTED.[КодСделки] AS Id,
+                   INSERTED.[НомерСделки] AS Номер,
+                   CAST(0 AS decimal(18, 2)) AS Долг,
+                   INSERTED.[Комментарий] AS Комментарий
+            VALUES (NEWID(), @number, @supplierId, ISNULL(@date, GETDATE()), @comment)
+            """;
+
+        var parameters = new DynamicParameters();
+        parameters.Add("supplierId", supplierId);
+        parameters.Add("date", date, System.Data.DbType.DateTime);
+        parameters.Add(
+            "comment",
+            string.IsNullOrWhiteSpace(comment) ? null : comment.Trim(),
+            System.Data.DbType.String);
+        parameters.Add("number", number, System.Data.DbType.String);
+
+        await using var connection = new SqlConnection(_connectionString);
+
+        var sql = string.IsNullOrWhiteSpace(number)
+            ? sqlWithGeneratedNumber
+            : sqlWithNumber;
+
+        return await connection.QuerySingleAsync<СделкаПоставщикаDto>(
+            sql, parameters);
+    }
 }

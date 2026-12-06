@@ -46,14 +46,27 @@ public class МеткаРасчетRepository : IMеткаРасчетRepository
         return marks.ToList();
     }
 
-    public async Task<МеткаРасчетDto> CreateAsync(int clientId, DateTime? date, string? comment)
+    public async Task<МеткаРасчетDto> CreateAsync(
+        int clientId,
+        DateTime? date,
+        string? comment,
+        string? number = null)
     {
-        const string sql = """
+        const string sqlWithGeneratedNumber = """
             INSERT INTO dbo.[Сделка] ([КодСделки], [КлиентId], [Дата], [Комментарий])
             OUTPUT INSERTED.[КодСделки] AS Id,
                    INSERTED.[НомерСделки] AS Номер,
                    INSERTED.[Комментарий] AS Комментарий
             VALUES (NEWID(), @clientId, ISNULL(@date, GETDATE()), @comment)
+            """;
+
+        const string sqlWithNumber = """
+            INSERT INTO dbo.[Сделка]
+                ([КодСделки], [НомерСделки], [КлиентId], [Дата], [Комментарий])
+            OUTPUT INSERTED.[КодСделки] AS Id,
+                   INSERTED.[НомерСделки] AS Номер,
+                   INSERTED.[Комментарий] AS Комментарий
+            VALUES (NEWID(), @number, @clientId, ISNULL(@date, GETDATE()), @comment)
             """;
 
         // DbType задаём явно: с null/DBNull Dapper не может вывести тип параметра.
@@ -64,8 +77,14 @@ public class МеткаРасчетRepository : IMеткаРасчетRepository
             "comment",
             string.IsNullOrWhiteSpace(comment) ? null : comment.Trim(),
             System.Data.DbType.String);
+        parameters.Add("number", number, System.Data.DbType.String);
 
         await using var connection = new SqlConnection(_connectionString);
+
+        var sql = string.IsNullOrWhiteSpace(number)
+            ? sqlWithGeneratedNumber
+            : sqlWithNumber;
+
         return await connection.QuerySingleAsync<МеткаРасчетDto>(sql, parameters);
     }
 }

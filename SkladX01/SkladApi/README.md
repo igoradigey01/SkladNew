@@ -266,7 +266,8 @@ GET  /api/clients?phone=&alias=&city=&q=&sort=&dir=&activeOnly=
 GET  /api/clients/{id}
 GET  /api/clients/{id}/summary
 GET  /api/clients/{id}/marks
-POST /api/clients/{id}/marks                         { "дата"?: ISO, "комментарий"?: string }
+POST /api/clients/{id}/marks                         { "номер"?: string, "дата"?: ISO, "комментарий"?: string }
+POST /api/clients/{id}/deals                         алиас /marks, тело то же
 GET  /api/clients/marks/{dealId:guid}/products
 POST /api/clients/marks/{dealId:guid}/products       { "дата"?, "комментарий"?, "строки": [...] }
 GET  /api/clients/marks/{dealId:guid}/payments
@@ -283,6 +284,12 @@ POST /api/clients/voice-search                       { "rawText": "..." }
 Номер `НомерСделки` (`R-000151`) выдаёт последовательность `seq_НомерСделки`
 через DEFAULT — в запросе его не передают. Неизвестный клиент в `POST` даёт 404.
 
+При создании сделки `номер` необязателен: пустое значение или пробелы — номер
+выдаёт DEFAULT. Явный номер до 20 символов сохраняется как есть, но форматы
+`R-\d{6}` и `P-\d{6}` зарезервированы за автогенерацией — на ручной ввод API
+отвечает 400. Дубликат номера (уникальный индекс) — 409, комментарий длиннее
+500 символов — 400. Маршруты `/marks` и `/deals` полностью равнозначны.
+
 `GET .../products/{id}/rows` отдаёт строки расходной накладной с `единица`
 (сокращение из `dbo.ЕдИзмерения` через `LEFT JOIN`) — поле нужно печатной форме.
 Для возвратов (`Type = 6`, номер с префиксом `В-`) количество и сумма приходят
@@ -295,6 +302,7 @@ GET    /api/suppliers?...
 GET    /api/suppliers/{id:int}
 GET    /api/suppliers/{id:int}/summary
 GET    /api/suppliers/{id:int}/deals
+POST   /api/suppliers/{id:int}/deals                { "номер"?: string, "дата"?: ISO, "комментарий"?: string }
 GET    /api/suppliers/deals/{dealId:guid}/products
 GET    /api/suppliers/deals/{dealId:guid}/payments
 POST   /api/suppliers/deals/{dealId:guid}/receipts           приход (dbo.Приход, Type=1; возврат — Type=6, префикс ВП-)
@@ -310,6 +318,12 @@ DELETE /api/suppliers/deals/{dealId:guid}/payments/{id:int}
 (сокращение из `dbo.ЕдИзмерения`) — это поле нужно печатной накладной.
 Для возвратных приходов (`Type = 6`) количество и сумма приходят
 отрицательными, как хранятся в БД.
+
+`POST /api/suppliers/{id}/deals` создаёт сделку поставщика. Номер `P-000151`
+выдаёт последовательность `seq_НомерСделкиПоставщика`; правила для явного номера
+те же, что у клиента: до 20 символов, форматы `R-\d{6}` и `P-\d{6}`
+зарезервированы (400), дубликат — 409, неизвестный поставщик — 404. Ответ `201`
+содержит `id`, `номер`, `долг: 0` и `комментарий`.
 
 ### Номенклатура и справочники
 

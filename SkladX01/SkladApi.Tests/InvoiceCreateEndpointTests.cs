@@ -156,6 +156,93 @@ public class InvoiceCreateEndpointTests
         Assert.Equal(503, unavailable.StatusCode);
     }
 
+    [Fact]
+    public async Task Creates_client_deal_with_custom_number()
+    {
+        var marks = new FakeМеткаРасчетRepository();
+        var (controller, _) = Create(
+            client: new КлиентDto { Id = 7, Псевдоним = "Тестовый" },
+            marks: marks);
+
+        var result = await controller.CreateDeal(
+            7,
+            new CreateDealRequest
+            {
+                Номер = "  ДОГ-2026-01  ",
+                Комментарий = "  Первая сделка  ",
+            });
+
+        var created = Assert.IsType<CreatedResult>(result.Result);
+        var deal = Assert.IsType<МеткаРасчетDto>(created.Value);
+        Assert.Equal("ДОГ-2026-01", deal.Номер);
+        Assert.Equal("Первая сделка", deal.Комментарий);
+        Assert.Equal(0, deal.Долг);
+
+        Assert.Equal(7, marks.LastClientId);
+        Assert.Equal("ДОГ-2026-01", marks.LastNumber);
+        Assert.Equal("Первая сделка", marks.LastComment);
+    }
+
+    [Fact]
+    public async Task Creates_client_deal_with_generated_number()
+    {
+        var marks = new FakeМеткаРасчетRepository();
+        var (controller, _) = Create(
+            client: new КлиентDto { Id = 7, Псевдоним = "Тестовый" },
+            marks: marks);
+
+        var result = await controller.CreateDeal(
+            7,
+            new CreateDealRequest { Номер = "   " });
+
+        var created = Assert.IsType<CreatedResult>(result.Result);
+        var deal = Assert.IsType<МеткаРасчетDto>(created.Value);
+        Assert.Equal("R-000001", deal.Номер);
+        Assert.Null(marks.LastNumber);
+    }
+
+    [Fact]
+    public async Task Create_client_deal_returns_not_found_for_unknown_client()
+    {
+        var (controller, _) = Create(client: null);
+
+        var result = await controller.CreateDeal(
+            999,
+            new CreateDealRequest { Номер = "ДОГ-2026-01" });
+
+        Assert.IsType<NotFoundObjectResult>(result.Result);
+    }
+
+    [Fact]
+    public async Task Create_client_deal_rejects_reserved_auto_number()
+    {
+        var (controller, _) = Create(
+            client: new КлиентDto { Id = 7, Псевдоним = "Тестовый" });
+
+        var result = await controller.CreateDeal(
+            7,
+            new CreateDealRequest { Номер = "R-000151" });
+
+        Assert.IsType<BadRequestObjectResult>(result.Result);
+    }
+
+    [Fact]
+    public async Task Create_client_deal_rejects_too_long_number_and_comment()
+    {
+        var (controller, _) = Create(
+            client: new КлиентDto { Id = 7, Псевдоним = "Тестовый" });
+
+        var longNumber = await controller.CreateDeal(
+            7,
+            new CreateDealRequest { Номер = new string('x', 21) });
+        Assert.IsType<BadRequestObjectResult>(longNumber.Result);
+
+        var longComment = await controller.CreateDeal(
+            7,
+            new CreateDealRequest { Комментарий = new string('x', 501) });
+        Assert.IsType<BadRequestObjectResult>(longComment.Result);
+    }
+
     private static СоздатьНакладнуюDto ValidDto() => new()
     {
         Дата = new DateTime(2026, 11, 19),
@@ -185,7 +272,9 @@ public class InvoiceCreateEndpointTests
     };
 
     private static (КлиентController Controller, StubInvoiceRepository Repository) Create(
-        СозданиеНакладнойРезультат? result = null)
+        СозданиеНакладнойРезультат? result = null,
+        КлиентDto? client = null,
+        FakeМеткаРасчетRepository? marks = null)
     {
         var repository = new StubInvoiceRepository(
             result ?? new СозданиеНакладнойРезультат(СозданиеНакладнойСтатус.Успех));
@@ -197,8 +286,8 @@ public class InvoiceCreateEndpointTests
         var context = new SkladContext(options, new FakeCurrentUserService());
 
         var controller = new КлиентController(
-            new FakeКлиентRepository(),
-            new FakeМеткаРасчетRepository(),
+            new FakeКлиентRepository(client),
+            marks ?? new FakeМеткаРасчетRepository(),
             repository,
             new FakeПринятыеДеньгиRepository(),
             new FakeVoiceSearch(),
@@ -266,7 +355,7 @@ public class InvoiceCreateEndpointTests
             CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 
-    private sealed class FakeКлиентRepository : IКлиентRepository
+    private sealed class FakeКлиентRepository(КлиентDto? client = null) : IКлиентRepository
     {
         public Task<IReadOnlyList<КлиентDto>> GetAllAsync(
             string? phone,
@@ -279,7 +368,7 @@ public class InvoiceCreateEndpointTests
             Task.FromResult<IReadOnlyList<КлиентDto>>([]);
 
         public Task<КлиентDto?> GetByIdAsync(int id) =>
-            Task.FromResult<КлиентDto?>(null);
+            Task.FromResult(client);
 
         public Task<КлиентSummaryDto?> GetSummaryAsync(int clientId) =>
             Task.FromResult<КлиентSummaryDto?>(null);
@@ -287,14 +376,33 @@ public class InvoiceCreateEndpointTests
 
     private sealed class FakeМеткаРасчетRepository : IMеткаРасчетRepository
     {
+        public int? LastClientId { get; private set; }
+        public DateTime? LastDate { get; private set; }
+        public string? LastComment { get; private set; }
+        public string? LastNumber { get; private set; }
+
         public Task<IReadOnlyList<МеткаРасчетDto>> GetByClientIdAsync(int clientId) =>
             Task.FromResult<IReadOnlyList<МеткаРасчетDto>>([]);
 
         public Task<МеткаРасчетDto> CreateAsync(
             int clientId,
             DateTime? date,
-            string? comment) =>
-            Task.FromResult(new МеткаРасчетDto());
+            string? comment,
+            string? number = null)
+        {
+            LastClientId = clientId;
+            LastDate = date;
+            LastComment = comment;
+            LastNumber = number;
+
+            return Task.FromResult(new МеткаРасчетDto
+            {
+                Id = Guid.NewGuid(),
+                Номер = number ?? "R-000001",
+                Долг = 0,
+                Комментарий = comment,
+            });
+        }
     }
 
     private sealed class FakeПринятыеДеньгиRepository : IПринятыеДеньгиRepository

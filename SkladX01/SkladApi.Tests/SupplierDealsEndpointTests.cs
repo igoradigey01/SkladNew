@@ -38,6 +38,90 @@ public class SupplierDealsEndpointTests
     }
 
     [Fact]
+    public async Task Creates_supplier_deal_with_custom_number()
+    {
+        var repository = new StubSupplierDealsRepository([]);
+        var (controller, _) = Create(
+            supplier: new ПоставщикDto { Id = 1, Название = "Брянск" },
+            dealsRepository: repository);
+
+        var result = await controller.CreateDeal(
+            1,
+            new CreateDealRequest
+            {
+                Номер = "  ДОГ-2026-01  ",
+                Комментарий = "  Новая поставка  ",
+            });
+
+        var created = Assert.IsType<CreatedResult>(result.Result);
+        var deal = Assert.IsType<СделкаПоставщикаDto>(created.Value);
+        Assert.Equal("ДОГ-2026-01", deal.Номер);
+        Assert.Equal("Новая поставка", deal.Комментарий);
+        Assert.Equal(0, deal.Долг);
+
+        Assert.Equal(1, repository.LastSupplierId);
+        Assert.Equal("ДОГ-2026-01", repository.LastNumber);
+        Assert.Equal("Новая поставка", repository.LastComment);
+    }
+
+    [Fact]
+    public async Task Creates_supplier_deal_with_generated_number()
+    {
+        var repository = new StubSupplierDealsRepository([]);
+        var (controller, _) = Create(
+            supplier: new ПоставщикDto { Id = 1, Название = "Брянск" },
+            dealsRepository: repository);
+
+        var result = await controller.CreateDeal(
+            1,
+            new CreateDealRequest { Номер = "   " });
+
+        var created = Assert.IsType<CreatedResult>(result.Result);
+        var deal = Assert.IsType<СделкаПоставщикаDto>(created.Value);
+        Assert.Equal("P-000001", deal.Номер);
+        Assert.Null(repository.LastNumber);
+    }
+
+    [Fact]
+    public async Task Create_deal_returns_not_found_for_unknown_supplier()
+    {
+        var (controller, _) = Create(supplier: null);
+
+        var result = await controller.CreateDeal(
+            999,
+            new CreateDealRequest { Номер = "ДОГ-2026-01" });
+
+        Assert.IsType<NotFoundObjectResult>(result.Result);
+    }
+
+    [Fact]
+    public async Task Create_deal_rejects_reserved_auto_number()
+    {
+        var (controller, _) = Create(
+            supplier: new ПоставщикDto { Id = 1, Название = "Брянск" });
+
+        var result = await controller.CreateDeal(
+            1,
+            new CreateDealRequest { Номер = "P-000151" });
+
+        var bad = Assert.IsType<BadRequestObjectResult>(result.Result);
+        Assert.NotNull(bad.Value);
+    }
+
+    [Fact]
+    public async Task Create_deal_rejects_too_long_comment()
+    {
+        var (controller, _) = Create(
+            supplier: new ПоставщикDto { Id = 1, Название = "Брянск" });
+
+        var result = await controller.CreateDeal(
+            1,
+            new CreateDealRequest { Комментарий = new string('x', 501) });
+
+        Assert.IsType<BadRequestObjectResult>(result.Result);
+    }
+
+    [Fact]
     public async Task Summary_returns_not_found_for_unknown_supplier()
     {
         var (controller, _) = Create(summary: null);
@@ -454,7 +538,9 @@ public class SupplierDealsEndpointTests
         StubReceivedGoodsRepository? products = null,
         StubSupplierPaymentsRepository? payments = null,
         IReadOnlyList<СтрокаПриходаDto>? receiptRows = null,
-        ОтданныеДеньгиDto? seededPayment = null)
+        ОтданныеДеньгиDto? seededPayment = null,
+        ПоставщикDto? supplier = null,
+        StubSupplierDealsRepository? dealsRepository = null)
     {
         var options = new DbContextOptionsBuilder<SkladContext>()
             .UseInMemoryDatabase($"supplier-{Guid.NewGuid()}")
@@ -480,8 +566,8 @@ public class SupplierDealsEndpointTests
         var context = new SkladContext(options, new FakeCurrentUserService());
 
         var controller = new ПоставщикController(
-            new StubSupplierRepository(summary),
-            new StubSupplierDealsRepository(deals ?? []),
+            new StubSupplierRepository(summary, supplier),
+            dealsRepository ?? new StubSupplierDealsRepository(deals ?? []),
             products ?? new StubReceivedGoodsRepository(),
             payments ?? new StubSupplierPaymentsRepository(),
             new NoopAuditService(),
@@ -547,7 +633,9 @@ public class SupplierDealsEndpointTests
             CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 
-    private sealed class StubSupplierRepository(ПоставщикSummaryDto? summary)
+    private sealed class StubSupplierRepository(
+        ПоставщикSummaryDto? summary,
+        ПоставщикDto? supplier = null)
         : IПоставщикRepository
     {
         public Task<IReadOnlyList<ПоставщикDto>> GetAllAsync(
@@ -555,7 +643,7 @@ public class SupplierDealsEndpointTests
             Task.FromResult<IReadOnlyList<ПоставщикDto>>([]);
 
         public Task<ПоставщикDto?> GetByIdAsync(int id) =>
-            Task.FromResult<ПоставщикDto?>(null);
+            Task.FromResult(supplier);
 
         public Task<ПоставщикSummaryDto?> GetSummaryAsync(int id) =>
             Task.FromResult(summary);
@@ -564,8 +652,33 @@ public class SupplierDealsEndpointTests
     private sealed class StubSupplierDealsRepository(
         IReadOnlyList<СделкаПоставщикаDto> deals) : IСделкаПоставщикаRepository
     {
+        public int? LastSupplierId { get; private set; }
+        public DateTime? LastDate { get; private set; }
+        public string? LastComment { get; private set; }
+        public string? LastNumber { get; private set; }
+
         public Task<IReadOnlyList<СделкаПоставщикаDto>> GetBySupplierIdAsync(
             int supplierId) => Task.FromResult(deals);
+
+        public Task<СделкаПоставщикаDto> CreateAsync(
+            int supplierId,
+            DateTime? date,
+            string? comment,
+            string? number = null)
+        {
+            LastSupplierId = supplierId;
+            LastDate = date;
+            LastComment = comment;
+            LastNumber = number;
+
+            return Task.FromResult(new СделкаПоставщикаDto
+            {
+                Id = Guid.NewGuid(),
+                Номер = number ?? "P-000001",
+                Долг = 0,
+                Комментарий = comment,
+            });
+        }
     }
 
     private sealed class StubReceivedGoodsRepository : IПолученныйТоварRepository
