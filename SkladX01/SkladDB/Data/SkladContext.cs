@@ -31,6 +31,10 @@ public class SkladContext : DbContext
     public DbSet<Номенклатура> Номенклатуры => Set<Номенклатура>();
     public DbSet<ТоварВитрины> ТоварыВитрины => Set<ТоварВитрины>();
     public DbSet<ФотоВитрины> ФотоВитрины => Set<ФотоВитрины>();
+    public DbSet<ФотоНоменклатуры> ФотоНоменклатуры => Set<ФотоНоменклатуры>();
+    public DbSet<ВитринныйАтрибут> ВитринныеАтрибуты => Set<ВитринныйАтрибут>();
+    public DbSet<ЗначениеВитринногоАтрибута> ЗначенияВитринныхАтрибутов =>
+        Set<ЗначениеВитринногоАтрибута>();
     public DbSet<Клиент> Клиенты => Set<Клиент>();
     public DbSet<Поставщик> Поставщики => Set<Поставщик>();
     public DbSet<Склад> Склады => Set<Склад>();
@@ -183,9 +187,17 @@ public class SkladContext : DbContext
             entity.ToTable("ТоварВитрины");
             entity.HasKey(e => e.НоменклатураId);
             entity.Property(e => e.НоменклатураId).ValueGeneratedNever();
+            entity.Property(e => e.Опубликован).HasDefaultValue(false);
+            entity.Property(e => e.НазваниеВитрины).HasMaxLength(200);
+            entity.Property(e => e.Slug).HasMaxLength(160);
+            entity.HasIndex(e => e.Slug).IsUnique().HasFilter("[Slug] IS NOT NULL");
+            entity.Property(e => e.КраткоеОписание).HasMaxLength(500);
+            entity.Property(e => e.ПолноеОписание).HasMaxLength(4000);
+            entity.Property(e => e.MetaTitle).HasMaxLength(200);
             entity.Property(e => e.SeoОписание).HasMaxLength(1000);
             entity.Property(e => e.Наценка).HasPrecision(18, 2);
             entity.Property(e => e.Порядок).HasDefaultValue(0);
+            entity.HasIndex(e => new { e.Опубликован, e.Порядок });
             entity.Property(e => e.ДатаСоздания)
                 .HasColumnType("datetime")
                 .HasDefaultValueSql("GETDATE()");
@@ -201,15 +213,83 @@ public class SkladContext : DbContext
             entity.ToTable("ФотоВитрины");
             entity.HasKey(e => e.Id);
             entity.Property(e => e.Id).ValueGeneratedOnAdd();
-            entity.Property(e => e.Данные).HasColumnType("varbinary(max)").IsRequired();
+            entity.Property(e => e.ОтносительныйПуть)
+                .HasMaxLength(500)
+                .IsRequired();
+            entity.Property(e => e.ОригинальноеИмя)
+                .HasMaxLength(255)
+                .IsRequired();
+            entity.Property(e => e.ContentType)
+                .HasMaxLength(100)
+                .IsRequired();
+            entity.Property(e => e.Alt).HasMaxLength(300);
+            entity.Property(e => e.ЭтоГлавное).HasDefaultValue(false);
             entity.Property(e => e.Порядок).HasDefaultValue(0);
             entity.Property(e => e.ДатаСоздания)
                 .HasColumnType("datetime")
                 .HasDefaultValueSql("GETDATE()");
+            entity.Property(e => e.ДатаИзменения).HasColumnType("datetime");
             entity.HasIndex(e => new { e.НоменклатураId, e.Порядок });
+            entity.HasIndex(e => e.НоменклатураId)
+                .IsUnique()
+                .HasFilter("[ЭтоГлавное] = 1")
+                .HasDatabaseName("UX_ФотоВитрины_Главное");
             entity.HasOne(e => e.Номенклатура)
                 .WithMany()
                 .HasForeignKey(e => e.НоменклатураId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<ФотоНоменклатуры>(entity =>
+        {
+            entity.ToTable("ФотоНоменклатуры");
+            entity.HasKey(e => e.НоменклатураId);
+            entity.Property(e => e.НоменклатураId).ValueGeneratedNever();
+            entity.Property(e => e.ОтносительныйПуть)
+                .HasMaxLength(500)
+                .IsRequired();
+            entity.Property(e => e.ОригинальноеИмя).HasMaxLength(255);
+            entity.Property(e => e.ContentType).HasMaxLength(100);
+            entity.Property(e => e.ДатаСоздания)
+                .HasColumnType("datetime")
+                .HasDefaultValueSql("GETDATE()");
+            entity.Property(e => e.ДатаИзменения).HasColumnType("datetime");
+            entity.HasOne(e => e.Номенклатура)
+                .WithMany()
+                .HasForeignKey(e => e.НоменклатураId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<ВитринныйАтрибут>(entity =>
+        {
+            entity.ToTable("ВитринныйАтрибут");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).ValueGeneratedOnAdd();
+            entity.Property(e => e.Название).HasMaxLength(200).IsRequired();
+            entity.Property(e => e.Код).HasMaxLength(100).IsRequired();
+            entity.HasIndex(e => e.Название).IsUnique();
+            entity.HasIndex(e => e.Код).IsUnique();
+            entity.Property(e => e.ПоказыватьВФильтрах).HasDefaultValue(false);
+            entity.Property(e => e.Порядок).HasDefaultValue(0);
+            entity.Property(e => e.ДатаСоздания)
+                .HasColumnType("datetime")
+                .HasDefaultValueSql("GETDATE()");
+        });
+
+        modelBuilder.Entity<ЗначениеВитринногоАтрибута>(entity =>
+        {
+            entity.ToTable("ЗначениеВитринногоАтрибута");
+            entity.HasKey(e => new { e.НоменклатураId, e.АтрибутId });
+            entity.Property(e => e.Значение).HasMaxLength(500).IsRequired();
+            entity.Property(e => e.Порядок).HasDefaultValue(0);
+            entity.HasIndex(e => new { e.АтрибутId, e.Значение });
+            entity.HasOne(e => e.Номенклатура)
+                .WithMany()
+                .HasForeignKey(e => e.НоменклатураId)
+                .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(e => e.Атрибут)
+                .WithMany()
+                .HasForeignKey(e => e.АтрибутId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
 

@@ -17,6 +17,9 @@ public class NomenclatureController : ControllerBase
     private const int МаксимальнаяДлинаНазвания = 200;
     private const int МаксимальнаяДлинаАртикула = 50;
     private const int МаксимальнаяДлинаКраткогоНазвания = 50;
+    private const int МаксимальнаяДлинаСтраны = 50;
+    private const int МаксимальнаяДлинаОписания = 1000;
+    private const int МаксимальнаяДлинаЗначенияХарактеристики = 500;
 
     // Верхняя граница батча: одна накладная крупнее вряд ли будет, а Ollama
     // получает один HTTP-запрос на весь список.
@@ -25,15 +28,18 @@ public class NomenclatureController : ControllerBase
     private readonly IНоменклатураRepository _номенклатура;
     private readonly IEmbeddingService _embeddings;
     private readonly ILogger<NomenclatureController> _logger;
+    private readonly MediaStorage? _media;
 
     public NomenclatureController(
         IНоменклатураRepository номенклатура,
         IEmbeddingService embeddings,
-        ILogger<NomenclatureController> logger)
+        ILogger<NomenclatureController> logger,
+        MediaStorage? media = null)
     {
         _номенклатура = номенклатура;
         _embeddings = embeddings;
         _logger = logger;
+        _media = media;
     }
 
     /// <summary>Активная номенклатура; поиск по названию или артикулу.</summary>
@@ -364,12 +370,167 @@ public class NomenclatureController : ControllerBase
         [FromQuery] int? единицаId,
         [FromQuery] DateTime? датаС,
         [FromQuery] DateTime? датаПо,
+        [FromQuery] string? статусВитрины,
         [FromQuery] int limit = 100)
     {
         var rows = await _номенклатура.SearchAdminAsync(
-            q, типId, группаId, видId, единицаId, датаС, датаПо, limit);
+            q, типId, группаId, видId, единицаId, датаС, датаПо, limit, статусВитрины);
 
         return Ok(rows);
+    }
+
+    /// <summary>Полная карточка номенклатуры для админки.</summary>
+    [HttpGet("{id:int}")]
+    public async Task<ActionResult<НоменклатураКарточкаDto>> Card(
+        int id,
+        CancellationToken cancellationToken)
+    {
+        var card = await _номенклатура.GetCardAsync(id);
+
+        if (card is null)
+        {
+            return NotFound(new { error = "Номенклатура не найдена." });
+        }
+
+        if (_media is not null && !string.IsNullOrWhiteSpace(card.ФотоОтносительныйПуть))
+        {
+            card.ФотоУрл = _media.GetPublicUrl(card.ФотоОтносительныйПуть);
+        }
+
+        return Ok(card);
+    }
+
+    /// <summary>Полное сохранение карточки и характеристик (PUT).</summary>
+    [HttpPut("{id:int}")]
+    public async Task<IActionResult> UpdateCard(
+        int id,
+        [FromBody] ОбновитьНоменклатуруКарточкуDto? request,
+        CancellationToken cancellationToken)
+    {
+        if (request is null)
+        {
+            return BadRequest(new { error = "Тело запроса пусто." });
+        }
+
+        if (string.IsNullOrWhiteSpace(request.Название))
+        {
+            return BadRequest(new { error = "Название обязательно." });
+        }
+
+        if (request.Название.Trim().Length > МаксимальнаяДлинаНазвания)
+        {
+            return BadRequest(
+                new { error = $"Название длиннее {МаксимальнаяДлинаНазвания} символов." });
+        }
+
+        if (request.Артикул?.Trim().Length > МаксимальнаяДлинаАртикула)
+        {
+            return BadRequest(
+                new { error = $"Артикул длиннее {МаксимальнаяДлинаАртикула} символов." });
+        }
+
+        if (request.КраткоеНазвание?.Trim().Length > МаксимальнаяДлинаКраткогоНазвания)
+        {
+            return BadRequest(
+                new { error = $"Краткое название длиннее {МаксимальнаяДлинаКраткогоНазвания} символов." });
+        }
+
+        if (request.СтранаПроисхождения?.Trim().Length > МаксимальнаяДлинаСтраны)
+        {
+            return BadRequest(
+                new { error = $"Страна происхождения длиннее {МаксимальнаяДлинаСтраны} символов." });
+        }
+
+        if (request.Описание?.Trim().Length > МаксимальнаяДлинаОписания)
+        {
+            return BadRequest(
+                new { error = $"Описание длиннее {МаксимальнаяДлинаОписания} символов." });
+        }
+
+        if (request.ЦенаЗакупочная is < 0
+            || request.ЦенаПродажная is < 0
+            || request.ЦенаОптовая is < 0)
+        {
+            return BadRequest(new { error = "Цены не могут быть отрицательными." });
+        }
+
+        if (request.МинимальныйОстаток is < 0
+            || request.МаксимальныйОстаток is < 0
+            || request.СрокГодности is < 0)
+        {
+            return BadRequest(new { error = "Остатки и срок годности не могут быть отрицательными." });
+        }
+
+        if (request.МинимальныйОстаток is decimal min
+            && request.МаксимальныйОстаток is decimal max
+            && max < min)
+        {
+            return BadRequest(
+                new { error = "Максимальный остаток не может быть меньше минимального." });
+        }
+
+        if (request.Характеристики is not null)
+        {
+            foreach (var characteristic in request.Характеристики)
+            {
+                if (characteristic.ХарактеристикаId <= 0)
+                {
+                    return BadRequest(new { error = "У характеристики не задан идентификатор." });
+                }
+
+                if (characteristic.Значение?.Trim().Length > МаксимальнаяДлинаЗначенияХарактеристики)
+                {
+                    return BadRequest(new
+                    {
+                        error = $"Значение характеристики длиннее {МаксимальнаяДлинаЗначенияХарактеристики} символов.",
+                    });
+                }
+            }
+        }
+
+        var current = await _номенклатура.GetCardAsync(id);
+
+        if (current is null)
+        {
+            return NotFound(new { error = "Номенклатура не найдена." });
+        }
+
+        if (request.БазоваяЕдИзмId != current.БазоваяЕдИзмId
+            && await _номенклатура.HasMovementsAsync(id))
+        {
+            return BadRequest(new
+            {
+                error = "Нельзя менять базовую единицу: по позиции уже есть движения прихода/расхода.",
+            });
+        }
+
+        var updated = await _номенклатура.UpdateCardAsync(id, request);
+
+        if (!updated)
+        {
+            return NotFound(new { error = "Номенклатура не найдена." });
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.Название))
+        {
+            try
+            {
+                using var embeddingTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                var vector = await _embeddings.GetEmbeddingAsync(
+                    request.Название.Trim(),
+                    embeddingTimeout.Token);
+                await _номенклатура.UpdateVectorAsync(id, VectorMath.ToBytes(vector));
+            }
+            catch (Exception exception)
+            {
+                _logger.LogWarning(
+                    exception,
+                    "Вектор после сохранения карточки позиции {Id} не пересчитан",
+                    id);
+            }
+        }
+
+        return NoContent();
     }
 
     /// <summary>Частичное изменение полей номенклатуры (PATCH).</summary>
@@ -469,11 +630,6 @@ public class NomenclatureController : ControllerBase
         {
             ошибки.Add(
                 $"Краткое название длиннее {МаксимальнаяДлинаКраткогоНазвания} символов.");
-        }
-
-        if (request.БазоваяЕдИзмId <= 0)
-        {
-            ошибки.Add("Базовая единица измерения обязательна.");
         }
 
         if (request.ТипId < 1)

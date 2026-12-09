@@ -11,7 +11,9 @@ public class Номенклатура : AuditableEntity
     public int? ГруппаId { get; set; }
     public int ТипId { get; set; }
     public int? ВидНоменклатурыId { get; set; }
-    public int БазоваяЕдИзмId { get; set; }
+
+    /// <summary>Базовая единица измерения; null — ещё не задана.</summary>
+    public int? БазоваяЕдИзмId { get; set; }
     public decimal? ЦенаЗакупочная { get; set; }
     public decimal? ЦенаПродажная { get; set; }
     public decimal? ЦенаОптовая { get; set; }
@@ -19,7 +21,6 @@ public class Номенклатура : AuditableEntity
     public decimal? МаксимальныйОстаток { get; set; }
     public int? СрокГодности { get; set; }
     public string? СтранаПроисхождения { get; set; }
-    public byte[]? Фото { get; set; }
     public string? Описание { get; set; }
     public bool Активен { get; set; }
 

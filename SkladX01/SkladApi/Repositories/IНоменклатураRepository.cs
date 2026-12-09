@@ -42,8 +42,20 @@ public interface IНоменклатураRepository
     /// <summary>Строки «Карточки товара» для админки с фильтрами.</summary>
     Task<IReadOnlyList<НоменклатураАдминDto>> SearchAdminAsync(
         string? q, int? типId, int? группаId, int? видId, int? единицаId,
-        DateTime? датаС, DateTime? датаПо, int limit) =>
+        DateTime? датаС, DateTime? датаПо, int limit,
+        string? статусВитрины = null) =>
         Task.FromResult<IReadOnlyList<НоменклатураАдминDto>>([]);
+
+    /// <summary>Полная карточка номенклатуры для админки.</summary>
+    Task<НоменклатураКарточкаDto?> GetCardAsync(int id) =>
+        Task.FromResult<НоменклатураКарточкаDto?>(null);
+
+    /// <summary>Полное сохранение карточки и характеристик (PUT).</summary>
+    Task<bool> UpdateCardAsync(int id, ОбновитьНоменклатуруКарточкуDto request) =>
+        Task.FromResult(false);
+
+    /// <summary>Есть ли по позиции движения прихода/расхода.</summary>
+    Task<bool> HasMovementsAsync(int id) => Task.FromResult(false);
 
     /// <summary>Частичное обновление полей номенклатуры (PATCH).</summary>
     Task<bool> UpdateAsync(int id, ИзменитьНоменклатуруDto request) =>

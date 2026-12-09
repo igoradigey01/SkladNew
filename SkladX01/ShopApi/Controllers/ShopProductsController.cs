@@ -1,7 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using ShopApi.Dtos;
 using ShopApi.Repositories;
-using ShopApi.Services;
 
 namespace ShopApi.Controllers;
 
@@ -16,21 +15,22 @@ public class ShopProductsController : ControllerBase
         _catalog = catalog;
     }
 
-    /// <summary>Позиции витрины (ПоказыватьВМагазине = 1) с ценой и фото.</summary>
+    /// <summary>Опубликованные позиции витрины с ценой и главным фото.</summary>
     [HttpGet]
-    public async Task<ActionResult<IReadOnlyList<ТоварВитриныDto>>> Get(
+    public async Task<ActionResult<IReadOnlyList<ТоварВитриныСписокDto>>> Get(
         [FromQuery] int? groupId,
         [FromQuery] string? q,
         [FromQuery] int limit = 50,
+        [FromQuery] int offset = 0,
         CancellationToken cancellationToken = default)
     {
         var items = await _catalog.GetProductsAsync(
-            groupId, q, limit, cancellationToken);
+            groupId, q, limit, offset, cancellationToken);
 
         return Ok(items);
     }
 
-    /// <summary>Карточка позиции витрины.</summary>
+    /// <summary>Карточка позиции витрины по id.</summary>
     [HttpGet("{id:int}")]
     public async Task<ActionResult<ТоварВитриныDto>> GetById(
         int id,
@@ -41,7 +41,23 @@ public class ShopProductsController : ControllerBase
         return item is null ? NotFound() : Ok(item);
     }
 
-    /// <summary>Список фото позиции (доп. фото витрины или основное).</summary>
+    /// <summary>Карточка позиции витрины по ЧПУ.</summary>
+    [HttpGet("by-slug/{slug}")]
+    public async Task<ActionResult<ТоварВитриныDto>> GetBySlug(
+        string slug,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(slug))
+        {
+            return BadRequest(new { error = "Slug не задан." });
+        }
+
+        var item = await _catalog.GetProductBySlugAsync(slug.Trim(), cancellationToken);
+
+        return item is null ? NotFound() : Ok(item);
+    }
+
+    /// <summary>Список фото позиции витрины (с fallback на складское фото).</summary>
     [HttpGet("{id:int}/photos")]
     public async Task<ActionResult<IReadOnlyList<ФотоСсылкаDto>>> GetPhotos(
         int id,
@@ -57,21 +73,5 @@ public class ShopProductsController : ControllerBase
         var photos = await _catalog.GetPhotosAsync(id, cancellationToken);
 
         return Ok(photos);
-    }
-
-    /// <summary>Основное изображение позиции (Номенклатура.Фото).</summary>
-    [HttpGet("{id:int}/photo")]
-    public async Task<IActionResult> GetPhoto(
-        int id,
-        CancellationToken cancellationToken)
-    {
-        var bytes = await _catalog.GetPhotoAsync(id, cancellationToken);
-
-        if (bytes is null || bytes.Length == 0)
-        {
-            return NotFound();
-        }
-
-        return File(bytes, ShopImage.DetectContentType(bytes));
     }
 }

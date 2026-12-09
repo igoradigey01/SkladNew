@@ -60,6 +60,24 @@ builder.Services.Configure<AiRouterSettings>(
     builder.Configuration.GetSection(AiRouterSettings.SectionName));
 builder.Services.Configure<EmbeddingBackfillSettings>(
     builder.Configuration.GetSection(EmbeddingBackfillSettings.SectionName));
+// Поддержка простых переменных окружения из инструкции по развёртыванию.
+var mediaStoragePath = Environment.GetEnvironmentVariable("MEDIA_STORAGE_PATH");
+var mediaPublicBaseUrl = Environment.GetEnvironmentVariable("MEDIA_PUBLIC_BASE_URL");
+
+if (!string.IsNullOrWhiteSpace(mediaStoragePath))
+{
+    builder.Configuration["Media:StoragePath"] = mediaStoragePath;
+}
+
+if (!string.IsNullOrWhiteSpace(mediaPublicBaseUrl))
+{
+    builder.Configuration["Media:PublicBaseUrl"] = mediaPublicBaseUrl;
+}
+
+builder.Services.Configure<MediaSettings>(
+    builder.Configuration.GetSection(MediaSettings.SectionName));
+builder.Services.AddSingleton<MediaStorage>();
+builder.Services.AddScoped<LegacyMediaMigrator>();
 
 // Ollama: сервисы регистрируются всегда, а включают/выключают их фасады
 // (Switchable*), которые читают настройки в момент запроса. Поэтому админка
@@ -247,6 +265,15 @@ builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 builder.Services.AddProblemDetails();
 
 var app = builder.Build();
+
+if (args.Any(arg => string.Equals(arg, "--migrate-media", StringComparison.OrdinalIgnoreCase)))
+{
+    using var scope = app.Services.CreateScope();
+    await scope.ServiceProvider
+        .GetRequiredService<LegacyMediaMigrator>()
+        .RunAsync(CancellationToken.None);
+    return;
+}
 
 WarnIfWhisperMissing(app);
 LogLlmMode(app);

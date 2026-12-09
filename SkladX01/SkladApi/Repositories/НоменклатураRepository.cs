@@ -147,7 +147,7 @@ public class НоменклатураRepository : IНоменклатураRepos
                    n.[ЦенаЗакупочная]  AS ЦенаЗакупочная,
                    n.[ЦенаПродажная]   AS ЦенаПродажная
             FROM dbo.[Номенклатура] AS n
-            JOIN dbo.[ЕдИзмерения] AS e ON e.[Id] = n.[БазоваяЕдИзмId]
+            LEFT JOIN dbo.[ЕдИзмерения] AS e ON e.[Id] = n.[БазоваяЕдИзмId]
             WHERE n.[Активен] = 1
               AND (n.[Код] LIKE @prefix ESCAPE '\'
                    OR n.[Артикул] LIKE @contains ESCAPE '\'
@@ -191,7 +191,7 @@ public class НоменклатураRepository : IНоменклатураRepos
                    n.[ЦенаЗакупочная]  AS ЦенаЗакупочная,
                    n.[ЦенаПродажная]   AS ЦенаПродажная
             FROM dbo.[Номенклатура] AS n
-            JOIN dbo.[ЕдИзмерения] AS e ON e.[Id] = n.[БазоваяЕдИзмId]
+            LEFT JOIN dbo.[ЕдИзмерения] AS e ON e.[Id] = n.[БазоваяЕдИзмId]
             WHERE n.[Активен] = 1
               AND (n.[Код] LIKE @contains ESCAPE '\'
                    OR n.[Артикул] LIKE @contains ESCAPE '\'
@@ -284,7 +284,8 @@ public class НоменклатураRepository : IНоменклатураRepos
 
     public async Task<IReadOnlyList<НоменклатураАдминDto>> SearchAdminAsync(
         string? q, int? типId, int? группаId, int? видId, int? единицаId,
-        DateTime? датаС, DateTime? датаПо, int limit)
+        DateTime? датаС, DateTime? датаПо, int limit,
+        string? статусВитрины = null)
     {
         const string sql = """
             SELECT TOP (@limit)
@@ -302,12 +303,25 @@ public class НоменклатураRepository : IНоменклатураRepos
                    e.[Название] AS ЕдИзм,
                    n.[ЦенаЗакупочная] AS ЦенаЗакупочная,
                    n.[ЦенаПродажная] AS ЦенаПродажная,
+                   n.[ПоказыватьВМагазине] AS ПоказыватьВМагазине,
+                   CAST(CASE WHEN tv.[Опубликован] = 1 THEN 1 ELSE 0 END AS bit) AS Опубликован,
+                   tv.[Slug] AS Slug,
+                   CAST(CASE WHEN EXISTS (
+                            SELECT 1 FROM dbo.[ФотоВитрины] f
+                            WHERE f.[НоменклатураId] = n.[Id])
+                        OR EXISTS (
+                            SELECT 1 FROM dbo.[ФотоНоменклатуры] w
+                            WHERE w.[НоменклатураId] = n.[Id])
+                        THEN 1 ELSE 0 END AS bit) AS ЕстьФото,
+                   CAST(CASE WHEN NULLIF(tv.[КраткоеОписание], N'') IS NOT NULL
+                        THEN 1 ELSE 0 END AS bit) AS ЕстьКраткоеОписание,
                    n.[ДатаСоздания] AS ДатаСоздания
             FROM dbo.[Номенклатура] n
             LEFT JOIN dbo.[ТипНоменклатуры] t ON t.[Id] = n.[ТипId]
             LEFT JOIN dbo.[ГруппаНоменклатуры] g ON g.[Id] = n.[ГруппаId]
             LEFT JOIN dbo.[ВидНоменклатуры] v ON v.[Id] = n.[ВидНоменклатурыId]
             LEFT JOIN dbo.[ЕдИзмерения] e ON e.[Id] = n.[БазоваяЕдИзмId]
+            LEFT JOIN dbo.[ТоварВитрины] tv ON tv.[НоменклатураId] = n.[Id]
             WHERE n.[Активен] = 1
               AND (@типId IS NULL OR n.[ТипId] = @типId)
               AND (@группаId IS NULL OR n.[ГруппаId] = @группаId)
@@ -319,10 +333,34 @@ public class НоменклатураRepository : IНоменклатураRepos
                    OR n.[Код] LIKE @like)
               AND (@датаС IS NULL OR n.[ДатаСоздания] >= @датаС)
               AND (@датаПо IS NULL OR n.[ДатаСоздания] < DATEADD(day, 1, @датаПо))
+              AND (@статус IS NULL
+                   OR (@статус = N'published' AND tv.[Опубликован] = 1)
+                   OR (@статус = N'draft'
+                       AND (tv.[Опубликован] IS NULL OR tv.[Опубликован] = 0))
+                   OR (@статус = N'no-photo'
+                       AND NOT EXISTS (
+                           SELECT 1 FROM dbo.[ФотоВитрины] f
+                           WHERE f.[НоменклатураId] = n.[Id])
+                       AND NOT EXISTS (
+                           SELECT 1 FROM dbo.[ФотоНоменклатуры] w
+                           WHERE w.[НоменклатураId] = n.[Id]))
+                   OR (@статус = N'incomplete'
+                       AND (tv.[Опубликован] IS NULL OR tv.[Опубликован] = 0)
+                       AND (tv.[Slug] IS NULL
+                            OR NULLIF(tv.[КраткоеОписание], N'') IS NULL
+                            OR (NOT EXISTS (
+                                    SELECT 1 FROM dbo.[ФотоВитрины] f
+                                    WHERE f.[НоменклатураId] = n.[Id])
+                                AND NOT EXISTS (
+                                    SELECT 1 FROM dbo.[ФотоНоменклатуры] w
+                                    WHERE w.[НоменклатураId] = n.[Id])))))
             ORDER BY n.[ДатаСоздания] DESC, n.[Название]
             """;
 
         var text = string.IsNullOrWhiteSpace(q) ? null : q.Trim();
+        var status = string.IsNullOrWhiteSpace(статусВитрины)
+            ? null
+            : статусВитрины.Trim().ToLowerInvariant();
 
         await using var connection = new SqlConnection(_connectionString);
 
@@ -339,9 +377,243 @@ public class НоменклатураRepository : IНоменклатураRepos
                 like = text is null ? null : $"%{EscapeLike(text)}%",
                 датаС,
                 датаПо,
+                статус = status,
             });
 
         return rows.ToList();
+    }
+
+    public async Task<НоменклатураКарточкаDto?> GetCardAsync(int id)
+    {
+        const string cardSql = """
+            SELECT n.[Id] AS Id,
+                   n.[Код] AS Код,
+                   n.[Артикул] AS Артикул,
+                   n.[Название] AS Название,
+                   n.[КраткоеНазвание] AS КраткоеНазвание,
+                   n.[ГруппаId] AS ГруппаId,
+                   g.[Название] AS Группа,
+                   n.[ТипId] AS ТипId,
+                   t.[Название] AS Тип,
+                   n.[ВидНоменклатурыId] AS ВидНоменклатурыId,
+                   v.[Название] AS Вид,
+                   n.[БазоваяЕдИзмId] AS БазоваяЕдИзмId,
+                   e.[Название] AS ЕдИзм,
+                   n.[ЦенаЗакупочная] AS ЦенаЗакупочная,
+                   n.[ЦенаПродажная] AS ЦенаПродажная,
+                   n.[ЦенаОптовая] AS ЦенаОптовая,
+                   n.[МинимальныйОстаток] AS МинимальныйОстаток,
+                   n.[МаксимальныйОстаток] AS МаксимальныйОстаток,
+                   n.[СрокГодности] AS СрокГодности,
+                   n.[СтранаПроисхождения] AS СтранаПроисхождения,
+                   n.[Описание] AS Описание,
+                   n.[Активен] AS Активен,
+                   n.[ПоказыватьВМагазине] AS ПоказыватьВМагазине,
+                   n.[ДатаСоздания] AS ДатаСоздания,
+                   n.[ДатаИзменения] AS ДатаИзменения,
+                   f.[ОтносительныйПуть] AS ФотоОтносительныйПуть
+            FROM dbo.[Номенклатура] n
+            LEFT JOIN dbo.[ГруппаНоменклатуры] g ON g.[Id] = n.[ГруппаId]
+            LEFT JOIN dbo.[ТипНоменклатуры] t ON t.[Id] = n.[ТипId]
+            LEFT JOIN dbo.[ВидНоменклатуры] v ON v.[Id] = n.[ВидНоменклатурыId]
+            LEFT JOIN dbo.[ЕдИзмерения] e ON e.[Id] = n.[БазоваяЕдИзмId]
+            LEFT JOIN dbo.[ФотоНоменклатуры] f ON f.[НоменклатураId] = n.[Id]
+            WHERE n.[Id] = @id
+            """;
+
+        const string characteristicsSql = """
+            SELECT val.[Id] AS Id,
+                   val.[ХарактеристикаId] AS ХарактеристикаId,
+                   h.[Название] AS Название,
+                   val.[Значение] AS Значение
+            FROM dbo.[ЗначениеХарактеристики] val
+            JOIN dbo.[Характеристика] h ON h.[Id] = val.[ХарактеристикаId]
+            WHERE val.[НоменклатураId] = @id
+            ORDER BY h.[Порядок], h.[Название]
+            """;
+
+        await using var connection = new SqlConnection(_connectionString);
+
+        var row = await connection.QuerySingleOrDefaultAsync<КарточкаRow>(
+            cardSql, new { id });
+
+        if (row is null)
+        {
+            return null;
+        }
+
+        var characteristics = (await connection.QueryAsync<ХарактеристикаЗначениеDto>(
+            characteristicsSql, new { id })).ToList();
+
+        return new НоменклатураКарточкаDto
+        {
+            Id = row.Id,
+            Код = row.Код,
+            Артикул = row.Артикул,
+            Название = row.Название,
+            КраткоеНазвание = row.КраткоеНазвание,
+            ГруппаId = row.ГруппаId,
+            Группа = row.Группа,
+            ТипId = row.ТипId,
+            Тип = row.Тип,
+            ВидНоменклатурыId = row.ВидНоменклатурыId,
+            Вид = row.Вид,
+            БазоваяЕдИзмId = row.БазоваяЕдИзмId,
+            ЕдИзм = row.ЕдИзм,
+            ЦенаЗакупочная = row.ЦенаЗакупочная,
+            ЦенаПродажная = row.ЦенаПродажная,
+            ЦенаОптовая = row.ЦенаОптовая,
+            МинимальныйОстаток = row.МинимальныйОстаток,
+            МаксимальныйОстаток = row.МаксимальныйОстаток,
+            СрокГодности = row.СрокГодности,
+            СтранаПроисхождения = row.СтранаПроисхождения,
+            Описание = row.Описание,
+            Активен = row.Активен,
+            ПоказыватьВМагазине = row.ПоказыватьВМагазине,
+            ФотоОтносительныйПуть = row.ФотоОтносительныйПуть,
+            Характеристики = characteristics,
+            ДатаСоздания = row.ДатаСоздания,
+            ДатаИзменения = row.ДатаИзменения,
+        };
+    }
+
+    public async Task<bool> UpdateCardAsync(
+        int id,
+        ОбновитьНоменклатуруКарточкуDto request)
+    {
+        const string updateSql = """
+            UPDATE dbo.[Номенклатура]
+            SET [Артикул] = @артикул,
+                [Название] = @название,
+                [КраткоеНазвание] = @краткое,
+                [ГруппаId] = @группаId,
+                [ТипId] = COALESCE(@типId, [ТипId]),
+                [ВидНоменклатурыId] = @видId,
+                [БазоваяЕдИзмId] = @едИзм,
+                [ЦенаЗакупочная] = @ценаЗакупочная,
+                [ЦенаПродажная] = @ценаПродажная,
+                [ЦенаОптовая] = @ценаОптовая,
+                [МинимальныйОстаток] = @минОстаток,
+                [МаксимальныйОстаток] = @максОстаток,
+                [СрокГодности] = @срокГодности,
+                [СтранаПроисхождения] = @страна,
+                [Описание] = @описание,
+                [Активен] = COALESCE(@активен, [Активен]),
+                [ПоказыватьВМагазине] = COALESCE(@показывать, [ПоказыватьВМагазине]),
+                [ДатаИзменения] = GETDATE()
+            WHERE [Id] = @id
+            """;
+
+        const string deleteCharacteristicsSql = """
+            DELETE FROM dbo.[ЗначениеХарактеристики]
+            WHERE [НоменклатураId] = @id
+            """;
+
+        const string insertCharacteristicSql = """
+            INSERT INTO dbo.[ЗначениеХарактеристики]
+                ([НоменклатураId], [ХарактеристикаId], [Значение])
+            VALUES (@id, @characteristicId, @value)
+            """;
+
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+
+        try
+        {
+            var affected = await connection.ExecuteAsync(
+                updateSql,
+                new
+                {
+                    id,
+                    артикул = string.IsNullOrWhiteSpace(request.Артикул)
+                        ? null
+                        : request.Артикул.Trim(),
+                    название = request.Название?.Trim(),
+                    краткое = string.IsNullOrWhiteSpace(request.КраткоеНазвание)
+                        ? null
+                        : request.КраткоеНазвание.Trim(),
+                    группаId = request.ГруппаId,
+                    типId = request.ТипId,
+                    видId = request.ВидНоменклатурыId,
+                    едИзм = request.БазоваяЕдИзмId > 0
+                        ? request.БазоваяЕдИзмId
+                        : null,
+                    ценаЗакупочная = request.ЦенаЗакупочная,
+                    ценаПродажная = request.ЦенаПродажная,
+                    ценаОптовая = request.ЦенаОптовая,
+                    минОстаток = request.МинимальныйОстаток,
+                    максОстаток = request.МаксимальныйОстаток,
+                    срокГодности = request.СрокГодности,
+                    страна = string.IsNullOrWhiteSpace(request.СтранаПроисхождения)
+                        ? null
+                        : request.СтранаПроисхождения.Trim(),
+                    описание = string.IsNullOrWhiteSpace(request.Описание)
+                        ? null
+                        : request.Описание.Trim(),
+                    активен = request.Активен,
+                    показывать = request.ПоказыватьВМагазине,
+                },
+                transaction);
+
+            if (affected == 0)
+            {
+                await transaction.RollbackAsync();
+                return false;
+            }
+
+            if (request.Характеристики is not null)
+            {
+                await connection.ExecuteAsync(
+                    deleteCharacteristicsSql,
+                    new { id },
+                    transaction);
+
+                foreach (var characteristic in NormalizeCardCharacteristics(request.Характеристики))
+                {
+                    await connection.ExecuteAsync(
+                        insertCharacteristicSql,
+                        new
+                        {
+                            id,
+                            characteristicId = characteristic.ХарактеристикаId,
+                            value = characteristic.Значение,
+                        },
+                        transaction);
+                }
+            }
+
+            await transaction.CommitAsync();
+            return true;
+        }
+        catch
+        {
+            try
+            {
+                await transaction.RollbackAsync();
+            }
+            catch (Exception rollbackException)
+                when (rollbackException is InvalidOperationException or SqlException)
+            {
+                // Триггер уже откатил транзакцию.
+            }
+
+            throw;
+        }
+    }
+
+    public async Task<bool> HasMovementsAsync(int id)
+    {
+        const string sql = """
+            SELECT CASE WHEN
+                EXISTS (SELECT 1 FROM dbo.[Приход] WHERE [НоменклатураId] = @id)
+                OR EXISTS (SELECT 1 FROM dbo.[Расход] WHERE [НоменклатураId] = @id)
+                THEN 1 ELSE 0 END
+            """;
+
+        await using var connection = new SqlConnection(_connectionString);
+
+        return await connection.ExecuteScalarAsync<int>(sql, new { id }) == 1;
     }
 
     public async Task<bool> UpdateAsync(int id, ИзменитьНоменклатуруDto request)
@@ -474,7 +746,9 @@ public class НоменклатураRepository : IНоменклатураRepos
                     request.ГруппаId,
                     request.ТипId,
                     request.ВидНоменклатурыId,
-                    request.БазоваяЕдИзмId,
+                    БазоваяЕдИзмId = request.БазоваяЕдИзмId > 0
+                        ? request.БазоваяЕдИзмId
+                        : null,
                     request.ЦенаЗакупочная,
                     request.ЦенаПродажная,
                     ПоказыватьВМагазине = ResolveWebshopVisibility(
@@ -546,12 +820,57 @@ public class НоменклатураRepository : IНоменклатураRepos
             .ToList();
     }
 
+    private static IReadOnlyList<ХарактеристикаЗначениеDto> NormalizeCardCharacteristics(
+        IEnumerable<ХарактеристикаЗначениеDto> characteristics)
+    {
+        return characteristics
+            .Where(item => item.ХарактеристикаId > 0
+                && !string.IsNullOrWhiteSpace(item.Значение))
+            .GroupBy(item => item.ХарактеристикаId)
+            .Select(group => new ХарактеристикаЗначениеDto
+            {
+                ХарактеристикаId = group.Key,
+                Значение = group.Last().Значение.Trim(),
+            })
+            .ToList();
+    }
+
     private static string EscapeLike(string value) =>
         value
             .Replace("\\", "\\\\")
             .Replace("%", "\\%")
             .Replace("_", "\\_")
             .Replace("[", "\\[");
+
+    private sealed class КарточкаRow
+    {
+        public int Id { get; set; }
+        public string Код { get; set; } = null!;
+        public string? Артикул { get; set; }
+        public string Название { get; set; } = null!;
+        public string? КраткоеНазвание { get; set; }
+        public int? ГруппаId { get; set; }
+        public string? Группа { get; set; }
+        public int ТипId { get; set; }
+        public string? Тип { get; set; }
+        public int? ВидНоменклатурыId { get; set; }
+        public string? Вид { get; set; }
+        public int? БазоваяЕдИзмId { get; set; }
+        public string? ЕдИзм { get; set; }
+        public decimal? ЦенаЗакупочная { get; set; }
+        public decimal? ЦенаПродажная { get; set; }
+        public decimal? ЦенаОптовая { get; set; }
+        public decimal? МинимальныйОстаток { get; set; }
+        public decimal? МаксимальныйОстаток { get; set; }
+        public int? СрокГодности { get; set; }
+        public string? СтранаПроисхождения { get; set; }
+        public string? Описание { get; set; }
+        public bool Активен { get; set; }
+        public bool ПоказыватьВМагазине { get; set; }
+        public string? ФотоОтносительныйПуть { get; set; }
+        public DateTime ДатаСоздания { get; set; }
+        public DateTime? ДатаИзменения { get; set; }
+    }
 
     private sealed class СписокЗначенийRow
     {

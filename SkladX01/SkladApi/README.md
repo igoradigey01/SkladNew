@@ -332,6 +332,12 @@ GET  /api/nomenclature?q=&limit=                       активная номе
 GET  /api/nomenclature/quick-search?q=&limit=          SQL LIKE, без Ollama
 GET  /api/nomenclature/references
 GET  /api/nomenclature/next-code                       следующий свободный код НМ-00042
+GET  /api/nomenclature/{id:int}                        полная карточка для админки
+PUT  /api/nomenclature/{id:int}                        полное сохранение карточки + характеристики
+GET  /api/nomenclature/{id:int}/photo                  ссылка на складское фото
+POST /api/nomenclature/{id:int}/photo                  загрузка/замена складского фото
+DELETE /api/nomenclature/{id:int}/photo                удаление складского фото
+GET  /api/nomenclature/admin?статусВитрины=            список + статусы витрины
 GET  /api/nomenclature/{id:int}/last-price?supplierId= последняя закупка: свой поставщик → любой → карточка
 GET  /api/nomenclature/kinds/{видId:int}/characteristics
 GET  /api/nomenclature/candidates?q=&limit=            косинус Ollama + Левенштейн
@@ -353,9 +359,63 @@ GET  /api/audit/{entityType}/{entityId}?limit=50       invoice | payment | suppl
 POST /api/recognition/parse                             multipart: image и/или text (+ audio — устаревший канал)
 POST /api/recognition/parse-async                       multipart: image + text + connectionId → 202 { jobId }; SignalR /hubs/parsing
 GET  /api/warehouses
-GET  /api/storefront/...
+GET  /api/storefront/products/{id:int}                  витринное представление
+PUT  /api/storefront/products/{id:int}                  публикация, ЧПУ, тексты, SEO, атрибуты
+GET  /api/storefront/slug-suggestion?title=&excludeId=  уникальный slug
+POST /api/storefront/products/{id:int}/photos           загрузка нескольких фото
+PUT  /api/storefront/products/{id:int}/photos/order     порядок и главное фото
+PATCH /api/storefront/photos/{photoId:int}              alt / главное / порядок
+DELETE /api/storefront/photos/{photoId:int}             удалить фото и файл
 GET/PUT /api/llm/...                                   см. «Управление LLM из админки»
 ```
+
+### PIM витрины
+
+Схема: `db/sklad_v4_1_1/alter-storefront-pim.sql` (расширяет `ТоварВитрины`,
+переводит `ФотоВитрины` на пути, добавляет `ФотоНоменклатуры`,
+`ВитринныйАтрибут`, `ЗначениеВитринногоАтрибута` и включает публикацию
+существующих товаров с `ПоказыватьВМагазине = 1`).
+
+Порядок миграции:
+
+```bash
+# 1. Схема
+sqlcmd -i db/sklad_v4_1_1/alter-storefront-pim.sql
+
+# 2. Перенос старых BLOB (если они есть)
+cd SkladX01/SkladApi
+dotnet run -- --migrate-media
+
+# 3. После проверки — удалить BLOB-колонки
+sqlcmd -i ../../db/sklad_v4_1_1/finalize-storefront-pim.sql
+```
+
+Настройки медиа (те же у `ShopApi`):
+
+```json
+"Media": {
+  "StoragePath": "../media",
+  "PublicBaseUrl": "http://localhost:5250",
+  "MaxFileBytes": 8388608,
+  "MaxPhotosPerProduct": 10
+}
+```
+
+Файлы лежат в `SkladX01/media`: `products/{id}/{guid}.{ext}`,
+`warehouse/{id}/{guid}.{ext}`. В БД — только относительный путь.
+Публичная раздача — `ShopApi` по `/media/...`.
+
+Правила:
+
+- slug генерируется на бэкенде транслитом; явный конфликт — `409` +
+  `suggestedSlug`;
+- публикация без фото разрешена, но в списке показывается «Без фото»;
+- базовая единица необязательна: `базоваяЕдИзмId = null` означает «не задана»
+  (в UI — «— не выбран —»); значения `<= 0` нормализуются в `null`;
+- сменить или очистить базовую единицу нельзя, если по позиции есть
+  приход/расход (`400`);
+- `PUT /api/nomenclature/{id}` сохраняет карточку и характеристики одной
+  транзакцией и позволяет очищать необязательные поля (в отличие от `PATCH`).
 
 Текст с клавиатуры и фото разбирает один и тот же `POST /api/recognition/parse`
 (локальная модель → DeepSeek). Серверного сопоставления с номенклатурой нет:

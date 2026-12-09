@@ -7,7 +7,7 @@ public class НоменклатураQuickDto
     public string Код { get; set; } = null!;
     public string? Артикул { get; set; }
     public string Название { get; set; } = null!;
-    public string ЕдИзм { get; set; } = null!;
+    public string? ЕдИзм { get; set; }
     public decimal? ЦенаЗакупочная { get; set; }
     public decimal? ЦенаПродажная { get; set; }
 }
@@ -60,7 +60,8 @@ public class СоздатьНоменклатуруRequest
     public int? ГруппаId { get; set; }
     public int ТипId { get; set; } = 1;
     public int? ВидНоменклатурыId { get; set; }
-    public int БазоваяЕдИзмId { get; set; }
+    /// <summary>null или 0 — базовая единица не выбрана.</summary>
+    public int? БазоваяЕдИзмId { get; set; }
     public decimal? ЦенаЗакупочная { get; set; }
     public decimal? ЦенаПродажная { get; set; }
 

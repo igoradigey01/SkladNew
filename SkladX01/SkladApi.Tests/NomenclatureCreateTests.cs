@@ -73,6 +73,26 @@ public class NomenclatureCreateTests
     }
 
     [Fact]
+    public async Task Create_allows_missing_base_unit()
+    {
+        // Базовая единица необязательна: «— не выбран —» в UI уходит как null.
+        var repository = new StubRepository(Характеристики());
+        var controller = CreateController(repository);
+
+        var result = await controller.Create(new СоздатьНоменклатуруRequest
+        {
+            Код = "НМ-00204",
+            Название = "Клей без единицы",
+            ТипId = 1,
+            БазоваяЕдИзмId = null,
+        });
+
+        Assert.IsType<CreatedResult>(result);
+        Assert.NotNull(repository.LastRequest);
+        Assert.Null(repository.LastRequest!.БазоваяЕдИзмId);
+    }
+
+    [Fact]
     public async Task Create_rejects_duplicate_characteristics()
     {
         var controller = CreateController(new StubRepository(Характеристики()));

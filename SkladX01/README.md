@@ -54,6 +54,13 @@ dotnet test  SkladX01.sln --no-build
 | **Промт** | — (см. [`client-settlement.md`](../../docs/reference/client-settlement.md)) | [`../docs/prompts/03-variant-external-standards.md`](../docs/prompts/03-variant-external-standards.md) | [`../docs/prompts/02-variant-hybrid-uetr.md`](../docs/prompts/02-variant-hybrid-uetr.md) | [`../docs/prompts/01-variant-etalon-1to1.md`](../docs/prompts/01-variant-etalon-1to1.md) |
 | **Схема** | [`../db/sklad_v4_1_1/database-schema.md`](../db/sklad_v4_1_1/database-schema.md), [`../db/sklad_v4_1/database-schema.md`](../db/sklad_v4_1/database-schema.md) | [`../db/sklad_v4/database-schema.md`](../db/sklad_v4/database-schema.md) | [`../db/sklad_v3/database-schema.md`](../db/sklad_v3/database-schema.md), [`../db/sklad_v1_hr/database-schema.md`](../db/sklad_v1_hr/database-schema.md) | [`../db/variant1-etalon/database-schema.md`](../db/variant1-etalon/database-schema.md) |
 
+Поверх схемы добавлен PIM-слой витрины: публикация, slug, описания, SEO,
+файловые фото и витринные атрибуты. Скрипты —
+`../db/sklad_v4_1_1/alter-storefront-pim.sql` и `finalize-storefront-pim.sql`,
+описание — в [`../db/sklad_v4_1_1/database-schema.md`](../db/sklad_v4_1_1/database-schema.md).
+Публичная витрина — `ShopApi`, админка — `SkladApi` + `apps/skladX01_v0`,
+клиентский сайт — `apps/x01` в `/mnt/developer/wsv3`.
+
 ## Версия 4.1.1: аудит и Identity
 
 `Sklad_v4.1.1` создаётся как **копия** `Sklad-v4.1` через `BACKUP` / `RESTORE`
