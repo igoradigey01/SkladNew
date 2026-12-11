@@ -8,10 +8,15 @@ namespace ShopApi.Repositories;
 /// </summary>
 public interface IShopCatalogRepository
 {
-    Task<КаталогВитриныDto> GetCatalogAsync(CancellationToken cancellationToken = default);
+    Task<КаталогСайтаDto> GetCategoryTreeAsync(CancellationToken cancellationToken = default);
+
+    Task<СтраницаКатегорииСайтаDto?> GetCategoryAsync(
+        string slugOrId,
+        CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<ТоварВитриныСписокDto>> GetProductsAsync(
         int? groupId,
+        int? categoryId,
         string? q,
         int limit,
         int offset,

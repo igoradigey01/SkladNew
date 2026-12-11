@@ -23,6 +23,12 @@ public class ОбновитьВитринуDto
 
     public int? Порядок { get; set; }
 
+    /// <summary>
+    /// Явная привязка к витринной категории. null — категория берётся
+    /// по складской группе товара.
+    /// </summary>
+    public int? КатегорияСайтаId { get; set; }
+
     /// <summary>null — не менять набор; пустой список — очистить.</summary>
     public List<ВитринныйАтрибутDto>? Атрибуты { get; set; }
 }
@@ -40,6 +46,19 @@ public class ВитринаТоварDto
     public string? SeoОписание { get; set; }
     public decimal? Наценка { get; set; }
     public int Порядок { get; set; }
+
+    /// <summary>Явная привязка к витринной категории (если задана).</summary>
+    public int? КатегорияСайтаId { get; set; }
+
+    /// <summary>Категория, в которую товар попадает по складской группе.</summary>
+    public int? АвтоКатегорияId { get; set; }
+
+    public string? АвтоКатегорияНазвание { get; set; }
+
+    /// <summary>
+    /// Итоговая категория на сайте: явная привязка или категория по группе.
+    /// </summary>
+    public string? ЭффективнаяКатегорияНазвание { get; set; }
 
     /// <summary>Складское фото (fallback витрины), если загружено.</summary>
     public string? СкладскоеФотоУрл { get; set; }

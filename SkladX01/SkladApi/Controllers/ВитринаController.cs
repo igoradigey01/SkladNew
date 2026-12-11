@@ -79,6 +79,14 @@ public class ВитринаController : ControllerBase
             return NotFound(new { error = "Номенклатура не найдена." });
         }
 
+        if (request.КатегорияСайтаId is int categoryId
+            && !await _context.КатегорииСайта
+                .AsNoTracking()
+                .AnyAsync(item => item.Id == categoryId, cancellationToken))
+        {
+            return BadRequest(new { error = "Витринная категория не найдена." });
+        }
+
         var entity = await _context.ТоварыВитрины
             .FirstOrDefaultAsync(item => item.НоменклатураId == nomenclatureId, cancellationToken);
 
@@ -137,6 +145,8 @@ public class ВитринаController : ControllerBase
         {
             entity.Порядок = order;
         }
+
+        entity.КатегорияСайтаId = request.КатегорияСайтаId;
 
         try
         {
@@ -479,6 +489,26 @@ public class ВитринаController : ControllerBase
             .AsNoTracking()
             .FirstOrDefaultAsync(item => item.НоменклатураId == nomenclatureId, cancellationToken);
 
+        var groupId = await _context.Номенклатуры
+            .AsNoTracking()
+            .Where(item => item.Id == nomenclatureId)
+            .Select(item => item.ГруппаId)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        var autoCategory = groupId is int defaultGroupId
+            ? await _context.КатегорииСайта
+                .AsNoTracking()
+                .FirstOrDefaultAsync(
+                    item => item.СкладскаяГруппаId == defaultGroupId,
+                    cancellationToken)
+            : null;
+
+        var explicitCategory = overlay?.КатегорияСайтаId is int categoryId
+            ? await _context.КатегорииСайта
+                .AsNoTracking()
+                .FirstOrDefaultAsync(item => item.Id == categoryId, cancellationToken)
+            : null;
+
         return new ВитринаТоварDto
         {
             НоменклатураId = nomenclatureId,
@@ -491,6 +521,10 @@ public class ВитринаController : ControllerBase
             SeoОписание = overlay?.SeoОписание,
             Наценка = overlay?.Наценка,
             Порядок = overlay?.Порядок ?? 0,
+            КатегорияСайтаId = overlay?.КатегорияСайтаId,
+            АвтоКатегорияId = autoCategory?.Id,
+            АвтоКатегорияНазвание = autoCategory?.Название,
+            ЭффективнаяКатегорияНазвание = explicitCategory?.Название ?? autoCategory?.Название,
             СкладскоеФотоУрл = warehousePhoto is null
                 ? null
                 : _media.GetPublicUrl(warehousePhoto.ОтносительныйПуть),

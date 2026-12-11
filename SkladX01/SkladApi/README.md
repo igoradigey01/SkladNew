@@ -359,8 +359,18 @@ GET  /api/audit/{entityType}/{entityId}?limit=50       invoice | payment | suppl
 POST /api/recognition/parse                             multipart: image и/или text (+ audio — устаревший канал)
 POST /api/recognition/parse-async                       multipart: image + text + connectionId → 202 { jobId }; SignalR /hubs/parsing
 GET  /api/warehouses
-GET  /api/storefront/products/{id:int}                  витринное представление
-PUT  /api/storefront/products/{id:int}                  публикация, ЧПУ, тексты, SEO, атрибуты
+GET  /api/storefront/categories                         плоский список в порядке дерева (уровни, счётчики)
+GET  /api/storefront/categories/{id:int}                одна категория
+POST /api/storefront/categories                         создать корневую/дочернюю (409 — slug или группа заняты)
+PUT  /api/storefront/categories/{id:int}                изменить (цикл родителя → 400)
+DELETE /api/storefront/categories/{id:int}              только без детей и товаров (иначе 409)
+PATCH /api/storefront/categories/{id:int}/visibility    показывать/скрыть
+PATCH /api/storefront/categories/{id:int}/move          {"направление":"вверх"|"вниз"}, нормализация порядка
+POST /api/storefront/categories/{id:int}/image          обложка категории (multipart file)
+DELETE /api/storefront/categories/{id:int}/image        удалить обложку и файл
+GET  /api/storefront/categories/slug-suggestion?title=&excludeId=  уникальный slug категории
+GET  /api/storefront/products/{id:int}                  витринное представление (+ категория и автокатегория)
+PUT  /api/storefront/products/{id:int}                  публикация, ЧПУ, тексты, SEO, атрибуты, категория
 GET  /api/storefront/slug-suggestion?title=&excludeId=  уникальный slug
 POST /api/storefront/products/{id:int}/photos           загрузка нескольких фото
 PUT  /api/storefront/products/{id:int}/photos/order     порядок и главное фото
@@ -368,6 +378,22 @@ PATCH /api/storefront/photos/{photoId:int}              alt / главное / �
 DELETE /api/storefront/photos/{photoId:int}             удалить фото и файл
 GET/PUT /api/llm/...                                   см. «Управление LLM из админки»
 ```
+
+### Витринные категории
+
+Схема: `db/sklad_v4_1_1/alter-web-categories.sql` — таблица
+`dbo.КатегорииСайта` (дерево, независимое от складских групп) и
+`ТоварВитрины.КатегорияСайтаId`.
+
+- Складская группа → категория: `КатегорииСайта.СкладскаяГруппаId`
+  (уникально; занятая группа → `409`). Товар привязывается явно через
+  `категорияСайтаId` в `PUT /api/storefront/products/{id}`; `null` —
+  автоматически по группе.
+- Ответ товара содержит `категорияСайтаId`, `автоКатегорияId`,
+  `автоКатегорияНазвание`, `эффективнаяКатегорияНазвание`.
+- Удаление категории блокируется, если есть дочерние категории или любые
+  товары (явные и автоматические) → `409`.
+- `Порядок` пересортировывается обменом с соседом и нормализуется `0..n-1`.
 
 ### PIM витрины
 

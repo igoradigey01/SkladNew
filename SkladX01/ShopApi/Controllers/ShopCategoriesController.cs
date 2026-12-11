@@ -15,13 +15,26 @@ public class ShopCategoriesController : ControllerBase
         _catalog = catalog;
     }
 
-    /// <summary>Дерево групп + категории номенклатуры для витрины.</summary>
+    /// <summary>Публичное дерево видимых витринных категорий.</summary>
     [HttpGet]
-    public async Task<ActionResult<КаталогВитриныDto>> Get(
+    public async Task<ActionResult<КаталогСайтаDto>> Get(
         CancellationToken cancellationToken)
     {
-        var catalog = await _catalog.GetCatalogAsync(cancellationToken);
+        var catalog = await _catalog.GetCategoryTreeAsync(cancellationToken);
 
         return Ok(catalog);
+    }
+
+    /// <summary>Категория по slug или числовому id: дети и хлебные крошки.</summary>
+    [HttpGet("{slugOrId}")]
+    public async Task<ActionResult<СтраницаКатегорииСайтаDto>> GetOne(
+        string slugOrId,
+        CancellationToken cancellationToken)
+    {
+        var category = await _catalog.GetCategoryAsync(slugOrId, cancellationToken);
+
+        return category is null
+            ? NotFound(new { error = "Категория не найдена." })
+            : Ok(category);
     }
 }

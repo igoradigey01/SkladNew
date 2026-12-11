@@ -19,13 +19,42 @@ public class ShopProductsController : ControllerBase
     [HttpGet]
     public async Task<ActionResult<IReadOnlyList<ТоварВитриныСписокDto>>> Get(
         [FromQuery] int? groupId,
+        [FromQuery] int? categoryId,
+        [FromQuery] string? categorySlug,
         [FromQuery] string? q,
         [FromQuery] int limit = 50,
         [FromQuery] int offset = 0,
         CancellationToken cancellationToken = default)
     {
+        if (categoryId is int selectedId)
+        {
+            var category = await _catalog.GetCategoryAsync(
+                selectedId.ToString(),
+                cancellationToken);
+
+            if (category is null)
+            {
+                return NotFound(new { error = "Категория не найдена." });
+            }
+
+            categoryId = category.Категория.Id;
+        }
+        else if (!string.IsNullOrWhiteSpace(categorySlug))
+        {
+            var category = await _catalog.GetCategoryAsync(
+                categorySlug.Trim(),
+                cancellationToken);
+
+            if (category is null)
+            {
+                return NotFound(new { error = "Категория не найдена." });
+            }
+
+            categoryId = category.Категория.Id;
+        }
+
         var items = await _catalog.GetProductsAsync(
-            groupId, q, limit, offset, cancellationToken);
+            groupId, categoryId, q, limit, offset, cancellationToken);
 
         return Ok(items);
     }

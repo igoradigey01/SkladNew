@@ -58,6 +58,8 @@ dotnet test  SkladX01.sln --no-build
 файловые фото и витринные атрибуты. Скрипты —
 `../db/sklad_v4_1_1/alter-storefront-pim.sql` и `finalize-storefront-pim.sql`,
 описание — в [`../db/sklad_v4_1_1/database-schema.md`](../db/sklad_v4_1_1/database-schema.md).
+Дерево категорий сайта — `../db/sklad_v4_1_1/alter-web-categories.sql`
+(`dbo.КатегорииСайта` + `ТоварВитрины.КатегорияСайтаId`).
 Публичная витрина — `ShopApi`, админка — `SkladApi` + `apps/skladX01_v0`,
 клиентский сайт — `apps/x01` в `/mnt/developer/wsv3`.
 

@@ -109,7 +109,10 @@ public class СправочникиController : ControllerBase
         }
         catch (SqlException exception) when (exception.Number == 547)
         {
-            return Conflict(new { error = "Группа используется номенклатурой — удаление запрещено." });
+            return Conflict(new
+            {
+                error = "Группа используется номенклатурой или категорией сайта — удаление запрещено.",
+            });
         }
     }
 

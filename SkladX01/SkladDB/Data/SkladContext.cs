@@ -30,6 +30,8 @@ public class SkladContext : DbContext
     public DbSet<Ревизия> Ревизии => Set<Ревизия>();
     public DbSet<Номенклатура> Номенклатуры => Set<Номенклатура>();
     public DbSet<ТоварВитрины> ТоварыВитрины => Set<ТоварВитрины>();
+    public DbSet<КатегорияСайта> КатегорииСайта => Set<КатегорияСайта>();
+    public DbSet<ГруппаНоменклатуры> ГруппыНоменклатуры => Set<ГруппаНоменклатуры>();
     public DbSet<ФотоВитрины> ФотоВитрины => Set<ФотоВитрины>();
     public DbSet<ФотоНоменклатуры> ФотоНоменклатуры => Set<ФотоНоменклатуры>();
     public DbSet<ВитринныйАтрибут> ВитринныеАтрибуты => Set<ВитринныйАтрибут>();
@@ -198,6 +200,7 @@ public class SkladContext : DbContext
             entity.Property(e => e.Наценка).HasPrecision(18, 2);
             entity.Property(e => e.Порядок).HasDefaultValue(0);
             entity.HasIndex(e => new { e.Опубликован, e.Порядок });
+            entity.HasIndex(e => e.КатегорияСайтаId);
             entity.Property(e => e.ДатаСоздания)
                 .HasColumnType("datetime")
                 .HasDefaultValueSql("GETDATE()");
@@ -206,6 +209,42 @@ public class SkladContext : DbContext
                 .WithMany()
                 .HasForeignKey(e => e.НоменклатураId)
                 .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<КатегорияСайта>()
+                .WithMany()
+                .HasForeignKey(e => e.КатегорияСайтаId)
+                .OnDelete(DeleteBehavior.NoAction);
+        });
+
+        modelBuilder.Entity<КатегорияСайта>(entity =>
+        {
+            entity.ToTable("КатегорииСайта");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).ValueGeneratedOnAdd();
+            entity.Property(e => e.Название).HasMaxLength(150).IsRequired();
+            entity.Property(e => e.Slug).HasMaxLength(160).IsRequired();
+            entity.HasIndex(e => e.Slug).IsUnique();
+            entity.Property(e => e.ОбложкаПуть).HasMaxLength(500);
+            entity.Property(e => e.Порядок).HasDefaultValue(0);
+            entity.Property(e => e.Показывать).HasDefaultValue(true);
+            entity.Property(e => e.MetaTitle).HasMaxLength(200);
+            entity.Property(e => e.MetaDescription).HasMaxLength(500);
+            entity.HasIndex(e => e.СкладскаяГруппаId)
+                .IsUnique()
+                .HasFilter("[СкладскаяГруппаId] IS NOT NULL");
+            entity.HasIndex(e => new { e.РодительId, e.Порядок });
+            entity.HasOne<КатегорияСайта>()
+                .WithMany()
+                .HasForeignKey(e => e.РодительId)
+                .OnDelete(DeleteBehavior.NoAction);
+            ConfigureAudit(entity);
+        });
+
+        modelBuilder.Entity<ГруппаНоменклатуры>(entity =>
+        {
+            entity.ToTable("ГруппаНоменклатуры");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Название).HasMaxLength(100).IsRequired();
+            entity.Property(e => e.Активен).HasDefaultValue(true);
         });
 
         modelBuilder.Entity<ФотоВитрины>(entity =>

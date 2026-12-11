@@ -35,6 +35,12 @@ public class ТоварВитрины
     /// <summary>Порядок сортировки в каталоге (меньше — выше).</summary>
     public int Порядок { get; set; }
 
+    /// <summary>
+    /// Явная привязка к витринной категории. null — категория берётся
+    /// по складской группе товара (КатегорииСайта.СкладскаяГруппаId).
+    /// </summary>
+    public int? КатегорияСайтаId { get; set; }
+
     public DateTime ДатаСоздания { get; set; }
 
     public DateTime? ДатаИзменения { get; set; }
