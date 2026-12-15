@@ -196,7 +196,8 @@ distance) по HNSW-индексу `IX_Номенклатура_Вектор_HNS
 
 PostgreSQL: приложение ходит под ролью `app_client1` (без суперпользователя);
 пароль — в `/mnt/developer/postgres-dev/.env`, строка подключения приложения —
-в user-secrets (`dotnet user-secrets list`) и в `appsettings.Development.json`.
+**только в user-secrets** (`dotnet user-secrets list`); в
+`appsettings.Development.json` её нет, чтобы пароль не попадал в git.
 Подробности стенда и переноса данных — `/mnt/developer/postgres-dev/README.md`.
 
 Таймауты генерации берутся из настроек: у Ollama — `AddTimeout(TimeoutSeconds)`,
