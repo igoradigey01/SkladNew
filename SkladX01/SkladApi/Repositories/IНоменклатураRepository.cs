@@ -1,3 +1,4 @@
+using Pgvector;
 using SkladApi.Dtos;
 
 namespace SkladApi.Repositories;
@@ -6,7 +7,7 @@ public interface IНоменклатураRepository
 {
     Task<IReadOnlyList<НоменклатураDto>> GetActiveAsync();
 
-    /// <summary>Добавляет колонку [Вектор], если её ещё нет.</summary>
+    /// <summary>Проверяет наличие колонки "Вектор" типа vector(1024).</summary>
     Task EnsureVectorColumnAsync();
 
     /// <summary>Активные позиции без сохранённого вектора.</summary>
@@ -15,10 +16,16 @@ public interface IНоменклатураRepository
     /// <summary>Активные позиции с сохранённым вектором.</summary>
     Task<IReadOnlyList<НоменклатураВекторDto>> GetWithVectorAsync();
 
+    /// <summary>
+    /// Ближайшие по косинусу позиции: нативный pgvector-запрос &lt;=&gt; по HNSW.
+    /// Возвращает Cosine = 1 - cosine_distance.
+    /// </summary>
+    Task<IReadOnlyList<НоменклатураВекторDto>> SearchByVectorAsync(Vector query, int limit);
+
     /// <summary>Сколько активных позиций имеют вектор ожидаемого размера.</summary>
     Task<(int Total, int WithVector)> GetVectorStatsAsync();
 
-    Task UpdateVectorAsync(int id, byte[] vector);
+    Task UpdateVectorAsync(int id, Vector vector);
 
     /// <summary>Быстрый поиск по Код/Артикул/Название для ввода в документ.</summary>
     Task<IReadOnlyList<НоменклатураQuickDto>> QuickSearchAsync(string query, int limit);

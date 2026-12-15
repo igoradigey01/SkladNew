@@ -4,7 +4,7 @@ using System.Text;
 namespace SkladApi.Services;
 
 /// <summary>
-/// Проверка формата WAV до передачи в Whisper.net: движок ждёт PCM 16 кГц моно 16 бит,
+/// Проверка формата WAV до передачи в Whisper: движок ждёт PCM 16 кГц моно 16 бит,
 /// а браузерный MediaRecorder отдаёт webm/opus — такой поток нужно конвертировать на клиенте.
 /// </summary>
 public static class WavFormat

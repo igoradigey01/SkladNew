@@ -12,6 +12,21 @@
 Версия 4.1 добавила слой взаиморасчётов с клиентом: сделки, накладные и
 привязку платежей к сделке. Долг по сделке не хранится — он вычисляется.
 
+**PostgreSQL-порт (декабрь 2026):** бэкенд `SkladApi`/`ShopApi`/`SkladDB`/`HRDB`
+переведён с MS SQL на PostgreSQL 17 + pgvector (`Npgsql.EntityFrameworkCore.PostgreSQL`
+10.0.4, `Pgvector.EntityFrameworkCore` 0.3.0). Рабочие базы стенда — `sklad_v4_1`
+и `sklad_v1_hr` (DDL — `../db/pg_sklad_v4_1`, `../db/pg_sklad_v1_hr`, стенд —
+`/mnt/developer/postgres-dev`). MS SQL `Sklad_v4.1.1`/`Sklad_v1_HR` остаются
+источником данных для миграции; актуальные детали подключения — в
+[`SkladApi/README.md`](SkladApi/README.md) и [`ShopApi/README.md`](ShopApi/README.md).
+
+**Распознавание речи (декабрь 2026):** встроенный `Whisper.net` убран из
+`SkladApi`. Речь расшифровывает отдельный контейнер `x01-whisper-dev`
+(`fedirz/faster-whisper-server`, OpenAI-совместимый API) из стенда
+`/mnt/developer/postgres-dev`, адрес задаётся `Whisper:Endpoint`
+(dev — `http://127.0.0.1:8010`). Подробности — в
+[`SkladApi/README.md`](SkladApi/README.md), раздел «Голосовой ввод: X-01 Whisper».
+
 Версия 4.1.1 — та же схема с полями аудита (`СоздалId`, `ИзменилId`,
 `ДатаСоздания`, `ДатаИзменения`) во всех бизнес-таблицах. Бэкенд — .NET 10:
 Identity живёт в `Sklad_v1_HR`, а EF Core автоматически заполняет аудит для

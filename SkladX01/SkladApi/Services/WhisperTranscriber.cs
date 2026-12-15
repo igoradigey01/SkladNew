@@ -1,133 +1,192 @@
+using System.Net.Http.Headers;
+using System.Text.Json;
 using Microsoft.Extensions.Options;
-using Whisper.net;
 
 namespace SkladApi.Services;
 
-/// <summary>Локальное распознавание речи (Whisper.net).</summary>
+/// <summary>Распознавание речи через внешний faster-whisper-server.</summary>
 public interface IWhisperTranscriber
 {
-    /// <summary>Модель Whisper найдена на диске.</summary>
-    bool IsAvailable { get; }
+    /// <summary>Базовый адрес сервера задан в настройках.</summary>
+    bool IsConfigured { get; }
 
-    /// <summary>Итоговый путь к модели — для диагностики.</summary>
-    string ModelPath { get; }
+    /// <summary>Базовый адрес сервера — для диагностики.</summary>
+    string Endpoint { get; }
+
+    /// <summary>Имя модели на сервере — для диагностики.</summary>
+    string Model { get; }
+
+    /// <summary>Сервер отвечает на /health (результат кэшируется).</summary>
+    Task<bool> IsAvailableAsync(CancellationToken cancellationToken);
 
     /// <summary>Расшифровывает WAV 16 кГц, моно, 16 бит в текст.</summary>
     Task<string> TranscribeAsync(Stream audioStream, CancellationToken cancellationToken);
 }
 
 /// <summary>
-/// Модель (десятки-сотни мегабайт) грузится один раз на процесс: раньше
-/// <see cref="WhisperFactory"/> создавался на каждый запрос, то есть файл модели
-/// читался целиком при каждом распознавании.
+/// HTTP-клиент к OpenAI-совместимому faster-whisper-server. Модель и нативные
+/// библиотеки живут в отдельном контейнере, поэтому в SkladApi нет ни
+/// Whisper.net, ни <c>ggml-*.bin</c>, ни платформенных <c>.so</c>.
 /// </summary>
-public sealed class WhisperTranscriber : IWhisperTranscriber, IDisposable
+public sealed class WhisperTranscriber : IWhisperTranscriber
 {
+    /// <summary>Имя именованного HttpClient из Program.cs.</summary>
+    public const string HttpClientName = "whisper";
+
+    private static readonly TimeSpan HealthCacheTtl = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan HealthTimeout = TimeSpan.FromSeconds(2);
+
+    private readonly IHttpClientFactory _httpClientFactory;
     private readonly WhisperSettings _settings;
     private readonly ILogger<WhisperTranscriber> _logger;
-    private readonly Lazy<WhisperFactory> _factory;
+    private readonly object _healthGate = new();
+
+    private bool _lastAvailable;
+    private DateTime _lastCheckedAt = DateTime.MinValue;
 
     public WhisperTranscriber(
+        IHttpClientFactory httpClientFactory,
         IOptions<WhisperSettings> options,
         ILogger<WhisperTranscriber> logger)
     {
+        _httpClientFactory = httpClientFactory;
         _settings = options.Value;
         _logger = logger;
-        _factory = new Lazy<WhisperFactory>(
-            () => WhisperFactory.FromPath(ModelPath),
-            LazyThreadSafetyMode.ExecutionAndPublication);
     }
 
-    public string ModelPath => ResolveModelPath();
+    public bool IsConfigured => !string.IsNullOrWhiteSpace(_settings.Endpoint);
 
-    public bool IsAvailable => File.Exists(ModelPath);
+    public string Endpoint => _settings.Endpoint;
 
-    public async Task<string> TranscribeAsync(Stream audioStream, CancellationToken cancellationToken)
+    public string Model => _settings.Model;
+
+    private string BaseUrl => _settings.Endpoint.TrimEnd('/');
+
+    public async Task<bool> IsAvailableAsync(CancellationToken cancellationToken)
     {
-        if (!IsAvailable)
+        if (!IsConfigured)
         {
-            throw new WhisperUnavailableException(UnavailableMessage());
+            return false;
         }
 
-        var tempFile = Path.Combine(
-            Path.GetTempPath(), $"sklad-whisper-{Guid.NewGuid():N}.wav");
-
-        try
+        lock (_healthGate)
         {
-            await using (var file = File.Create(tempFile))
+            if (DateTime.UtcNow - _lastCheckedAt < HealthCacheTtl)
             {
-                await audioStream.CopyToAsync(file, cancellationToken);
-            }
-
-            await using var stream = File.OpenRead(tempFile);
-
-            // Процессор создаётся на запрос: он хранит состояние потока, но модель уже в памяти.
-            using var processor = _factory.Value.CreateBuilder()
-                .WithLanguage("ru")
-                .Build();
-
-            var text = new System.Text.StringBuilder();
-
-            await foreach (var segment in processor.ProcessAsync(stream))
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                text.Append(segment.Text);
-            }
-
-            var result = text.ToString().Trim();
-            _logger.LogInformation("Whisper: {Length} символов распознано", result.Length);
-
-            return result;
-        }
-        finally
-        {
-            if (File.Exists(tempFile))
-            {
-                try
-                {
-                    File.Delete(tempFile);
-                }
-                catch (IOException exception)
-                {
-                    _logger.LogWarning(exception, "Не удалось удалить временный файл {File}", tempFile);
-                }
+                return _lastAvailable;
             }
         }
+
+        var available = await ProbeAsync(cancellationToken);
+
+        lock (_healthGate)
+        {
+            _lastAvailable = available;
+            _lastCheckedAt = DateTime.UtcNow;
+        }
+
+        return available;
     }
 
-    private string ResolveModelPath()
+    public async Task<string> TranscribeAsync(
+        Stream audioStream,
+        CancellationToken cancellationToken)
     {
-        var path = _settings.ModelPath;
+        if (!IsConfigured)
+        {
+            throw new WhisperUnavailableException(
+                "Серверный голосовой ввод не настроен: задайте Whisper:Endpoint " +
+                "(например, http://127.0.0.1:8010).");
+        }
 
-        if (string.IsNullOrWhiteSpace(path))
+        using var buffer = new MemoryStream();
+        await audioStream.CopyToAsync(buffer, cancellationToken);
+
+        if (buffer.Length == 0)
         {
             return string.Empty;
         }
 
-        return Path.IsPathRooted(path)
-            ? path
-            : Path.Combine(AppContext.BaseDirectory, path);
-    }
+        using var form = new MultipartFormDataContent();
+        using var file = new ByteArrayContent(buffer.ToArray());
+        file.Headers.ContentType = new MediaTypeHeaderValue("audio/wav");
+        form.Add(file, "file", "audio.wav");
+        form.Add(new StringContent(_settings.Model), "model");
+        form.Add(new StringContent("ru"), "language");
+        form.Add(new StringContent("json"), "response_format");
+        // VAD убирает тишину: без него Whisper «додумывает» текст на пустой записи.
+        form.Add(new StringContent("true"), "vad_filter");
+        form.Add(new StringContent("0"), "temperature");
 
-    private string UnavailableMessage()
-    {
-        if (string.IsNullOrWhiteSpace(_settings.ModelPath))
+        var timeout = TimeSpan.FromSeconds(Math.Clamp(_settings.TimeoutSeconds, 5, 600));
+
+        using var timeoutSource =
+            CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutSource.CancelAfter(timeout);
+
+        var client = _httpClientFactory.CreateClient(HttpClientName);
+
+        try
         {
-            return "Модель Whisper не настроена: задайте Whisper:ModelPath в appsettings.json.";
+            using var response = await client.PostAsync(
+                $"{BaseUrl}/v1/audio/transcriptions", form, timeoutSource.Token);
+
+            if (!response.IsSuccessStatusCode)
+            {
+                var body = await response.Content.ReadAsStringAsync(CancellationToken.None);
+
+                throw new HttpRequestException(
+                    $"Сервер распознавания речи вернул {(int)response.StatusCode}: " +
+                    Truncate(body, 500));
+            }
+
+            await using var responseStream =
+                await response.Content.ReadAsStreamAsync(timeoutSource.Token);
+            using var document = await JsonDocument.ParseAsync(
+                responseStream, cancellationToken: timeoutSource.Token);
+
+            var text = document.RootElement.TryGetProperty("text", out var value)
+                ? value.GetString() ?? string.Empty
+                : string.Empty;
+
+            var result = text.Trim();
+            _logger.LogInformation("Whisper: {Length} символов распознано", result.Length);
+
+            return result;
         }
-
-        return
-            $"Модель Whisper не найдена: {ModelPath}. " +
-            "Скачайте ggml-base.bin и положите файл по этому пути " +
-            "(например: curl -L -o Models/ggml-base.bin " +
-            "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin).";
-    }
-
-    public void Dispose()
-    {
-        if (_factory.IsValueCreated)
+        catch (OperationCanceledException exception)
+            when (!cancellationToken.IsCancellationRequested)
         {
-            _factory.Value.Dispose();
+            throw new TaskCanceledException(
+                $"Сервер распознавания речи не ответил за {timeout.TotalSeconds:0} с.",
+                exception);
         }
     }
+
+    private async Task<bool> ProbeAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var timeoutSource =
+                CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeoutSource.CancelAfter(HealthTimeout);
+
+            var client = _httpClientFactory.CreateClient(HttpClientName);
+            using var response =
+                await client.GetAsync($"{BaseUrl}/health", timeoutSource.Token);
+
+            return response.IsSuccessStatusCode;
+        }
+        catch (Exception exception)
+            when (exception is HttpRequestException or OperationCanceledException)
+        {
+            _logger.LogDebug(
+                exception, "Сервер распознавания речи недоступен: {Endpoint}", BaseUrl);
+
+            return false;
+        }
+    }
+
+    private static string Truncate(string value, int length) =>
+        value.Length <= length ? value : value[..length] + "…";
 }

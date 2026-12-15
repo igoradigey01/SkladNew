@@ -70,14 +70,14 @@ public class SkladContext : DbContext
     {
         base.OnModelCreating(modelBuilder);
 
-        modelBuilder.UseCollation("Cyrillic_General_CI_AS");
+        modelBuilder.HasPostgresExtension("vector");
 
         modelBuilder.Entity<Приход>(entity =>
         {
-            entity.ToTable("Приход", table => table.HasTrigger("TR_Приход_Проверка"));
+            entity.ToTable("Приход");
             entity.HasKey(e => e.Id);
             entity.Property(e => e.Id).ValueGeneratedOnAdd();
-            entity.Property(e => e.Date).HasColumnType("datetime");
+            entity.Property(e => e.Date).HasColumnType("timestamptz");
             entity.Property(e => e.Quantity).HasPrecision(18, 3);
             entity.Property(e => e.Price).HasPrecision(18, 2);
             entity.Property(e => e.Sum).HasPrecision(18, 2);
@@ -87,10 +87,10 @@ public class SkladContext : DbContext
 
         modelBuilder.Entity<Расход>(entity =>
         {
-            entity.ToTable("Расход", table => table.HasTrigger("TR_Расход_Проверка"));
+            entity.ToTable("Расход");
             entity.HasKey(e => e.Id);
             entity.Property(e => e.Id).ValueGeneratedOnAdd();
-            entity.Property(e => e.Date).HasColumnType("datetime");
+            entity.Property(e => e.Date).HasColumnType("timestamptz");
             entity.Property(e => e.Quantity).HasPrecision(18, 3);
             entity.Property(e => e.Price).HasPrecision(18, 2);
             entity.Property(e => e.Sum).HasPrecision(18, 2);
@@ -100,10 +100,10 @@ public class SkladContext : DbContext
 
         modelBuilder.Entity<Деньги>(entity =>
         {
-            entity.ToTable("Деньги", table => table.HasTrigger("TR_Деньги_Проверка"));
+            entity.ToTable("Деньги");
             entity.HasKey(e => e.Id);
             entity.Property(e => e.Id).ValueGeneratedOnAdd();
-            entity.Property(e => e.Date).HasColumnType("datetime");
+            entity.Property(e => e.Date).HasColumnType("timestamptz");
             entity.Property(e => e.Sum).HasPrecision(18, 2);
             entity.Property(e => e.CounterpartyType).HasDefaultValue(0);
             entity.Property(e => e.PaymentMethod).HasDefaultValue(1);
@@ -114,11 +114,11 @@ public class SkladContext : DbContext
 
         modelBuilder.Entity<НакладнаяРасход>(entity =>
         {
-            entity.ToTable("НакладнаяРасход", table => table.HasTrigger("TR_НакладнаяРасход_Проверка"));
+            entity.ToTable("НакладнаяРасход");
             entity.HasKey(e => e.Id);
             entity.Property(e => e.Id).ValueGeneratedOnAdd();
             entity.Property(e => e.Номер).HasMaxLength(40).IsRequired();
-            entity.Property(e => e.Дата).HasColumnType("datetime");
+            entity.Property(e => e.Дата).HasColumnType("timestamptz");
             entity.Property(e => e.Комментарий).HasMaxLength(1000);
             ConfigureAudit(entity);
         });
@@ -129,7 +129,7 @@ public class SkladContext : DbContext
             entity.HasKey(e => e.КодСделки);
             entity.Property(e => e.КодСделки).ValueGeneratedNever();
             entity.Property(e => e.НомерСделки).HasMaxLength(40).ValueGeneratedOnAdd();
-            entity.Property(e => e.Дата).HasColumnType("datetime").HasDefaultValueSql("GETDATE()");
+            entity.Property(e => e.Дата).HasColumnType("timestamptz").HasDefaultValueSql("now()");
             entity.Property(e => e.Комментарий).HasMaxLength(1000);
             entity.Property(e => e.Активна).HasDefaultValue(true);
             entity.HasIndex(e => e.НомерСделки).IsUnique();
@@ -144,7 +144,8 @@ public class SkladContext : DbContext
             entity.Property(e => e.КодРевизии).HasMaxLength(60).IsRequired();
             entity.Property(e => e.AccountingValue).HasPrecision(18, 3);
             entity.Property(e => e.ActualValue).HasPrecision(18, 3);
-            entity.Property(e => e.Delta).HasPrecision(19, 3);
+            entity.Property(e => e.Delta).HasPrecision(19, 3)
+                .HasComputedColumnSql("\"ActualValue\" - \"AccountingValue\"", stored: true);
             entity.Property(e => e.Comment).HasMaxLength(1000);
             ConfigureAudit(entity);
         });
@@ -156,7 +157,7 @@ public class SkladContext : DbContext
             entity.Property(e => e.Code).HasMaxLength(60).ValueGeneratedNever();
             entity.Property(e => e.DateStart).HasColumnType("date");
             entity.Property(e => e.DateEnd).HasColumnType("date");
-            entity.Property(e => e.DateCreated).HasColumnType("datetime").HasDefaultValueSql("GETDATE()");
+            entity.Property(e => e.DateCreated).HasColumnType("timestamptz").HasDefaultValueSql("now()");
             ConfigureAudit(entity);
         });
 
@@ -165,7 +166,7 @@ public class SkladContext : DbContext
             entity.ToTable("Номенклатура");
             entity.HasKey(e => e.Id);
             entity.Property(e => e.Id).ValueGeneratedOnAdd();
-            entity.Property(e => e.Guid).HasDefaultValueSql("NEWID()");
+            entity.Property(e => e.Guid).HasDefaultValueSql("gen_random_uuid()");
             entity.HasIndex(e => e.Guid).IsUnique();
             entity.Property(e => e.Код).HasMaxLength(40).IsRequired();
             entity.HasIndex(e => e.Код).IsUnique();
@@ -192,7 +193,7 @@ public class SkladContext : DbContext
             entity.Property(e => e.Опубликован).HasDefaultValue(false);
             entity.Property(e => e.НазваниеВитрины).HasMaxLength(200);
             entity.Property(e => e.Slug).HasMaxLength(160);
-            entity.HasIndex(e => e.Slug).IsUnique().HasFilter("[Slug] IS NOT NULL");
+            entity.HasIndex(e => e.Slug).IsUnique().HasFilter("\"Slug\" IS NOT NULL");
             entity.Property(e => e.КраткоеОписание).HasMaxLength(500);
             entity.Property(e => e.ПолноеОписание).HasMaxLength(4000);
             entity.Property(e => e.MetaTitle).HasMaxLength(200);
@@ -202,9 +203,9 @@ public class SkladContext : DbContext
             entity.HasIndex(e => new { e.Опубликован, e.Порядок });
             entity.HasIndex(e => e.КатегорияСайтаId);
             entity.Property(e => e.ДатаСоздания)
-                .HasColumnType("datetime")
-                .HasDefaultValueSql("GETDATE()");
-            entity.Property(e => e.ДатаИзменения).HasColumnType("datetime");
+                .HasColumnType("timestamptz")
+                .HasDefaultValueSql("now()");
+            entity.Property(e => e.ДатаИзменения).HasColumnType("timestamptz");
             entity.HasOne(e => e.Номенклатура)
                 .WithMany()
                 .HasForeignKey(e => e.НоменклатураId)
@@ -230,7 +231,7 @@ public class SkladContext : DbContext
             entity.Property(e => e.MetaDescription).HasMaxLength(500);
             entity.HasIndex(e => e.СкладскаяГруппаId)
                 .IsUnique()
-                .HasFilter("[СкладскаяГруппаId] IS NOT NULL");
+                .HasFilter("\"СкладскаяГруппаId\" IS NOT NULL");
             entity.HasIndex(e => new { e.РодительId, e.Порядок });
             entity.HasOne<КатегорияСайта>()
                 .WithMany()
@@ -265,13 +266,13 @@ public class SkladContext : DbContext
             entity.Property(e => e.ЭтоГлавное).HasDefaultValue(false);
             entity.Property(e => e.Порядок).HasDefaultValue(0);
             entity.Property(e => e.ДатаСоздания)
-                .HasColumnType("datetime")
-                .HasDefaultValueSql("GETDATE()");
-            entity.Property(e => e.ДатаИзменения).HasColumnType("datetime");
+                .HasColumnType("timestamptz")
+                .HasDefaultValueSql("now()");
+            entity.Property(e => e.ДатаИзменения).HasColumnType("timestamptz");
             entity.HasIndex(e => new { e.НоменклатураId, e.Порядок });
             entity.HasIndex(e => e.НоменклатураId)
                 .IsUnique()
-                .HasFilter("[ЭтоГлавное] = 1")
+                .HasFilter("\"ЭтоГлавное\" = true")
                 .HasDatabaseName("UX_ФотоВитрины_Главное");
             entity.HasOne(e => e.Номенклатура)
                 .WithMany()
@@ -290,9 +291,9 @@ public class SkladContext : DbContext
             entity.Property(e => e.ОригинальноеИмя).HasMaxLength(255);
             entity.Property(e => e.ContentType).HasMaxLength(100);
             entity.Property(e => e.ДатаСоздания)
-                .HasColumnType("datetime")
-                .HasDefaultValueSql("GETDATE()");
-            entity.Property(e => e.ДатаИзменения).HasColumnType("datetime");
+                .HasColumnType("timestamptz")
+                .HasDefaultValueSql("now()");
+            entity.Property(e => e.ДатаИзменения).HasColumnType("timestamptz");
             entity.HasOne(e => e.Номенклатура)
                 .WithMany()
                 .HasForeignKey(e => e.НоменклатураId)
@@ -311,8 +312,8 @@ public class SkladContext : DbContext
             entity.Property(e => e.ПоказыватьВФильтрах).HasDefaultValue(false);
             entity.Property(e => e.Порядок).HasDefaultValue(0);
             entity.Property(e => e.ДатаСоздания)
-                .HasColumnType("datetime")
-                .HasDefaultValueSql("GETDATE()");
+                .HasColumnType("timestamptz")
+                .HasDefaultValueSql("now()");
         });
 
         modelBuilder.Entity<ЗначениеВитринногоАтрибута>(entity =>
@@ -376,8 +377,8 @@ public class SkladContext : DbContext
             entity.Property(e => e.Action).HasMaxLength(20).IsRequired();
             entity.Property(e => e.ChangedByEmployeeName).HasMaxLength(200).IsRequired();
             entity.Property(e => e.Timestamp)
-                .HasColumnType("datetime2")
-                .HasDefaultValueSql("SYSUTCDATETIME()");
+                .HasColumnType("timestamptz")
+                .HasDefaultValueSql("now()");
             entity.HasIndex(e => e.Timestamp);
             entity.HasIndex(e => new { e.EntityType, e.EntityId });
         });
@@ -389,9 +390,9 @@ public class SkladContext : DbContext
         entity.Property(e => e.СоздалId).HasMaxLength(450);
         entity.Property(e => e.ИзменилId).HasMaxLength(450);
         entity.Property(e => e.ДатаСоздания)
-            .HasColumnType("datetime2")
-            .HasDefaultValueSql("SYSUTCDATETIME()");
-        entity.Property(e => e.ДатаИзменения).HasColumnType("datetime2");
+            .HasColumnType("timestamptz")
+            .HasDefaultValueSql("now()");
+        entity.Property(e => e.ДатаИзменения).HasColumnType("timestamptz");
     }
 
     private void ApplyAudit()

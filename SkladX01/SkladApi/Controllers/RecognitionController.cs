@@ -14,13 +14,16 @@ public class RecognitionController : ControllerBase
     private const int MaxTextLength = 4000;
 
     private readonly IMultimodalRecognitionService _recognitionService;
+    private readonly IWhisperTranscriber _whisper;
     private readonly ILogger<RecognitionController> _logger;
 
     public RecognitionController(
         IMultimodalRecognitionService recognitionService,
+        IWhisperTranscriber whisper,
         ILogger<RecognitionController> logger)
     {
         _recognitionService = recognitionService;
+        _whisper = whisper;
         _logger = logger;
     }
 
@@ -143,6 +146,80 @@ public class RecognitionController : ControllerBase
             return StatusCode(
                 StatusCodes.Status502BadGateway,
                 new { error = "ИИ вернул невалидный формат JSON. Повторите запрос." });
+        }
+    }
+
+    /// <summary>
+    /// Только расшифровка речи: WAV 16 кГц, моно, 16 бит → текст.
+    /// Используется кнопкой микрофона в серверном режиме (X-01 Whisper).
+    /// </summary>
+    [HttpPost("transcribe")]
+    [RequestSizeLimit(MaxAudioBytes + 1024 * 1024)]
+    [RequestFormLimits(MultipartBodyLengthLimit = MaxAudioBytes + 1024 * 1024)]
+    public async Task<ActionResult> Transcribe(
+        IFormFile? audio,
+        CancellationToken cancellationToken)
+    {
+        if (audio is null || audio.Length == 0)
+        {
+            return BadRequest(new { error = "Нужен аудиофайл WAV 16 кГц, моно, 16 бит." });
+        }
+
+        if (audio.Length > MaxAudioBytes)
+        {
+            return StatusCode(
+                StatusCodes.Status413PayloadTooLarge,
+                new { error = $"Аудио больше {MaxAudioBytes / 1024 / 1024} МБ." });
+        }
+
+        if (!IsAudio(audio))
+        {
+            return UnsupportedMediaTypeError(
+                "Аудио должно быть WAV 16 кГц, моно, 16 бит.");
+        }
+
+        using var buffer = new MemoryStream();
+
+        await using (var stream = audio.OpenReadStream())
+        {
+            await stream.CopyToAsync(buffer, cancellationToken);
+        }
+
+        if (!WavFormat.TryValidate(
+            buffer.GetBuffer().AsSpan(0, (int)buffer.Length), out var error))
+        {
+            return UnsupportedMediaTypeError(error ?? "Неподдерживаемый формат аудио.");
+        }
+
+        buffer.Position = 0;
+
+        try
+        {
+            var text = await _whisper.TranscribeAsync(buffer, cancellationToken);
+
+            return Ok(new { text });
+        }
+        catch (WhisperUnavailableException exception)
+        {
+            _logger.LogError(exception, "Сервер распознавания речи не настроен");
+
+            return StatusCode(
+                StatusCodes.Status503ServiceUnavailable,
+                new { error = exception.Message });
+        }
+        catch (HttpRequestException exception)
+        {
+            _logger.LogError(exception, "Сервер распознавания речи недоступен");
+
+            return StatusCode(
+                StatusCodes.Status502BadGateway,
+                new { error = "Сервер распознавания речи недоступен. Повторите позже." });
+        }
+        catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return StatusCode(
+                StatusCodes.Status504GatewayTimeout,
+                new { error = "Сервер распознавания речи не ответил за отведённое время." });
         }
     }
 

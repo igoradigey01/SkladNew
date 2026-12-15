@@ -1,5 +1,5 @@
 using Dapper;
-using Microsoft.Data.SqlClient;
+using Npgsql;
 using SkladDB.Data;
 
 namespace SkladApi.Services;
@@ -8,6 +8,8 @@ namespace SkladApi.Services;
 /// Одноразовый перенос старых BLOB-фото (ФотоВитрины.Данные и Номенклатура.Фото)
 /// в файловое хранилище. Запуск: dotnet run --project SkladApi -- --migrate-media.
 /// Повторный запуск безопасен: уже перенесённые строки пропускаются.
+/// В схеме PostgreSQL BLOB-колонок нет, поэтому шаги переноса пропускаются,
+/// но главные фото витрины нормализуются.
 /// </summary>
 public sealed class LegacyMediaMigrator
 {
@@ -31,7 +33,7 @@ public sealed class LegacyMediaMigrator
 
     public async Task RunAsync(CancellationToken cancellationToken)
     {
-        await using var connection = new SqlConnection(_connectionString);
+        await using var connection = PostgresConnections.CreateConnection(_connectionString);
         await connection.OpenAsync(cancellationToken);
 
         var webshop = await ColumnExistsAsync(
@@ -53,27 +55,27 @@ public sealed class LegacyMediaMigrator
     }
 
     private async Task<int> MigrateWebshopPhotosAsync(
-        SqlConnection connection,
+        NpgsqlConnection connection,
         CancellationToken cancellationToken)
     {
         const string selectSql = """
-            SELECT [Id] AS Id,
-                   [НоменклатураId] AS НоменклатураId,
-                   [Данные] AS Данные
-            FROM dbo.[ФотоВитрины]
-            WHERE [Данные] IS NOT NULL
-              AND ([ОтносительныйПуть] IS NULL OR [ОтносительныйПуть] = N'')
-            ORDER BY [НоменклатураId], [Порядок], [Id]
+            SELECT "Id" AS "Id",
+                   "НоменклатураId" AS "НоменклатураId",
+                   "Данные" AS "Данные"
+            FROM "ФотоВитрины"
+            WHERE "Данные" IS NOT NULL
+              AND ("ОтносительныйПуть" IS NULL OR "ОтносительныйПуть" = '')
+            ORDER BY "НоменклатураId", "Порядок", "Id"
             """;
 
         const string updateSql = """
-            UPDATE dbo.[ФотоВитрины]
-            SET [ОтносительныйПуть] = @path,
-                [ОригинальноеИмя] = @name,
-                [ContentType] = @contentType,
-                [Alt] = COALESCE([Alt], @alt),
-                [ДатаИзменения] = GETDATE()
-            WHERE [Id] = @id
+            UPDATE "ФотоВитрины"
+            SET "ОтносительныйПуть" = @path,
+                "ОригинальноеИмя" = @name,
+                "ContentType" = @contentType,
+                "Alt" = COALESCE("Alt", @alt),
+                "ДатаИзменения" = now()
+            WHERE "Id" = @id
             """;
 
         var rows = (await connection.QueryAsync<WebshopRow>(
@@ -119,23 +121,23 @@ public sealed class LegacyMediaMigrator
     }
 
     private async Task<int> MigrateWarehousePhotosAsync(
-        SqlConnection connection,
+        NpgsqlConnection connection,
         CancellationToken cancellationToken)
     {
         const string selectSql = """
-            SELECT n.[Id] AS Id,
-                   n.[Название] AS Название,
-                   n.[Фото] AS Фото
-            FROM dbo.[Номенклатура] n
-            LEFT JOIN dbo.[ФотоНоменклатуры] f ON f.[НоменклатураId] = n.[Id]
-            WHERE n.[Фото] IS NOT NULL
-              AND f.[НоменклатураId] IS NULL
-            ORDER BY n.[Id]
+            SELECT n."Id" AS "Id",
+                   n."Название" AS "Название",
+                   n."Фото" AS "Фото"
+            FROM "Номенклатура" n
+            LEFT JOIN "ФотоНоменклатуры" f ON f."НоменклатураId" = n."Id"
+            WHERE n."Фото" IS NOT NULL
+              AND f."НоменклатураId" IS NULL
+            ORDER BY n."Id"
             """;
 
         const string insertSql = """
-            INSERT INTO dbo.[ФотоНоменклатуры]
-                ([НоменклатураId], [ОтносительныйПуть], [ОригинальноеИмя], [ContentType])
+            INSERT INTO "ФотоНоменклатуры"
+                ("НоменклатураId", "ОтносительныйПуть", "ОригинальноеИмя", "ContentType")
             VALUES (@id, @path, @name, @contentType)
             """;
 
@@ -181,28 +183,28 @@ public sealed class LegacyMediaMigrator
     }
 
     private static async Task EnsureMainPhotosAsync(
-        SqlConnection connection,
+        NpgsqlConnection connection,
         CancellationToken cancellationToken)
     {
         const string sql = """
-            ;WITH ranked AS (
-                SELECT [Id],
+            WITH ranked AS (
+                SELECT "Id",
                        ROW_NUMBER() OVER (
-                           PARTITION BY [НоменклатураId]
-                           ORDER BY [Порядок], [Id]) AS rn
-                FROM dbo.[ФотоВитрины]
-                WHERE [ЭтоГлавное] = 0
+                           PARTITION BY "НоменклатураId"
+                           ORDER BY "Порядок", "Id") AS rn
+                FROM "ФотоВитрины"
+                WHERE "ЭтоГлавное" = false
             )
-            UPDATE f
-            SET f.[ЭтоГлавное] = 1
-            FROM dbo.[ФотоВитрины] f
-            JOIN ranked r ON r.[Id] = f.[Id]
-            WHERE r.rn = 1
+            UPDATE "ФотоВитрины" AS f
+            SET "ЭтоГлавное" = true
+            FROM ranked AS r
+            WHERE r."Id" = f."Id"
+              AND r.rn = 1
               AND NOT EXISTS (
                   SELECT 1
-                  FROM dbo.[ФотоВитрины] m
-                  WHERE m.[НоменклатураId] = f.[НоменклатураId]
-                    AND m.[ЭтоГлавное] = 1);
+                  FROM "ФотоВитрины" AS m
+                  WHERE m."НоменклатураId" = f."НоменклатураId"
+                    AND m."ЭтоГлавное" = true)
             """;
 
         await connection.ExecuteAsync(new CommandDefinition(
@@ -211,24 +213,24 @@ public sealed class LegacyMediaMigrator
     }
 
     private static async Task<bool> ColumnExistsAsync(
-        SqlConnection connection,
+        NpgsqlConnection connection,
         string table,
         string column,
         CancellationToken cancellationToken)
     {
         const string sql = """
-            SELECT CASE WHEN EXISTS (
+            SELECT EXISTS (
                 SELECT 1
-                FROM sys.columns
-                WHERE object_id = OBJECT_ID(@table)
-                  AND name = @column
-            ) THEN 1 ELSE 0 END
+                FROM information_schema.columns
+                WHERE table_schema = 'public'
+                  AND table_name = @table
+                  AND column_name = @column)
             """;
 
-        return await connection.ExecuteScalarAsync<int>(new CommandDefinition(
+        return await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
             sql,
-            new { table = $"dbo.{table}", column },
-            cancellationToken: cancellationToken)) == 1;
+            new { table, column },
+            cancellationToken: cancellationToken));
     }
 
     private sealed class WebshopRow

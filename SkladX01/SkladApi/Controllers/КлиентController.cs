@@ -1,5 +1,5 @@
-using Microsoft.AspNetCore.Mvc;
-using Microsoft.Data.SqlClient;
+﻿using Microsoft.AspNetCore.Mvc;
+using Npgsql;
 using Microsoft.EntityFrameworkCore;
 using SkladApi.Dtos;
 using SkladApi.Repositories;
@@ -321,7 +321,7 @@ public class КлиентController : ControllerBase
                 dto.Возврат,
                 cancellationToken);
         }
-        catch (SqlException exception) when (exception.Number == 547)
+        catch (PostgresException exception) when (PostgresErrors.IsConstraintViolation(exception))
         {
             _logger.LogWarning(
                 exception,
@@ -334,17 +334,17 @@ public class КлиентController : ControllerBase
                 detail = exception.Message,
             });
         }
-        catch (SqlException exception) when (exception.Number >= 50000)
+        catch (PostgresException exception) when (PostgresErrors.IsTriggerRejection(exception))
         {
             _logger.LogWarning(
                 exception,
-                "Накладная отклонена базой (сделка {DealId}, код {Number})",
+                "Накладная отклонена базой (сделка {DealId}, SQLSTATE {SqlState})",
                 dealId,
-                exception.Number);
+                exception.SqlState);
 
             return BadRequest(new { error = exception.Message });
         }
-        catch (SqlException exception)
+        catch (PostgresException exception)
         {
             _logger.LogError(
                 exception,
@@ -353,7 +353,7 @@ public class КлиентController : ControllerBase
 
             return StatusCode(
                 StatusCodes.Status503ServiceUnavailable,
-                new { error = "База данных недоступна: проверьте SQL Server.", detail = exception.Message });
+                new { error = "База данных недоступна: проверьте PostgreSQL.", detail = exception.Message });
         }
 
         return result.Статус switch
@@ -417,7 +417,7 @@ public class КлиентController : ControllerBase
             result = await _принятыеДеньгиRepository.CreateAsync(
                 dealId, dto, cancellationToken);
         }
-        catch (SqlException exception) when (exception.Number == 547)
+        catch (PostgresException exception) when (PostgresErrors.IsConstraintViolation(exception))
         {
             _logger.LogWarning(
                 exception,
@@ -430,17 +430,17 @@ public class КлиентController : ControllerBase
                 detail = exception.Message,
             });
         }
-        catch (SqlException exception) when (exception.Number >= 50000)
+        catch (PostgresException exception) when (PostgresErrors.IsTriggerRejection(exception))
         {
             _logger.LogWarning(
                 exception,
-                "Платёж отклонён базой (сделка {DealId}, код {Number})",
+                "Платёж отклонён базой (сделка {DealId}, SQLSTATE {SqlState})",
                 dealId,
-                exception.Number);
+                exception.SqlState);
 
             return BadRequest(new { error = exception.Message });
         }
-        catch (SqlException exception)
+        catch (PostgresException exception)
         {
             _logger.LogError(
                 exception,
@@ -449,7 +449,7 @@ public class КлиентController : ControllerBase
 
             return StatusCode(
                 StatusCodes.Status503ServiceUnavailable,
-                new { error = "База данных недоступна: проверьте SQL Server.", detail = exception.Message });
+                new { error = "База данных недоступна: проверьте PostgreSQL.", detail = exception.Message });
         }
 
         return result.Статус switch
@@ -680,7 +680,7 @@ public class КлиентController : ControllerBase
 
             return Created($"/api/clients/{id}/marks/{deal.Id}", deal);
         }
-        catch (SqlException exception) when (exception.Number is 2601 or 2627)
+        catch (PostgresException exception) when (PostgresErrors.IsUniqueViolation(exception))
         {
             return Conflict(new
             {

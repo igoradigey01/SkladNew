@@ -1,6 +1,7 @@
 using Dapper;
-using Microsoft.Data.SqlClient;
+using Npgsql;
 using SkladApi.Dtos;
+using SkladDB.Data;
 
 namespace SkladApi.Repositories;
 
@@ -33,31 +34,31 @@ public class AuditLogRepository : IAuditLogRepository
         CancellationToken cancellationToken = default)
     {
         const string sql = """
-            SELECT TOP (@limit)
-                   a.[Id] AS Id,
-                   a.[EntityType] AS EntityType,
-                   a.[EntityId] AS EntityId,
-                   a.[Action] AS Action,
-                   a.[ChangedByEmployeeId] AS ChangedByEmployeeId,
-                   a.[ChangedByEmployeeName] AS ChangedByEmployeeName,
-                   a.[Timestamp] AS Timestamp,
-                   a.[OldData] AS OldData,
-                   a.[NewData] AS NewData
-            FROM dbo.[AuditLog] AS a
-            WHERE a.[EntityType] = @entityType
-              AND a.[EntityId] = @entityId
-            ORDER BY a.[Timestamp] DESC, a.[Id] DESC
+            SELECT a."Id" AS "Id",
+                   a."EntityType" AS "EntityType",
+                   a."EntityId" AS "EntityId",
+                   a."Action" AS "Action",
+                   a."ChangedByEmployeeId" AS "ChangedByEmployeeId",
+                   a."ChangedByEmployeeName" AS "ChangedByEmployeeName",
+                   a."Timestamp" AS "Timestamp",
+                   a."OldData" AS "OldData",
+                   a."NewData" AS "NewData"
+            FROM "AuditLog" AS a
+            WHERE a."EntityType" = @entityType
+              AND a."EntityId" = @entityId
+            ORDER BY a."Timestamp" DESC, a."Id" DESC
+            LIMIT @limit
             """;
 
-        await using var connection = new SqlConnection(_connectionString);
+        await using var connection = PostgresConnections.CreateConnection(_connectionString);
         var items = (await connection.QueryAsync<AuditLogDto>(
             new CommandDefinition(
                 sql,
                 new { entityType, entityId, limit },
                 cancellationToken: cancellationToken))).ToList();
 
-        // Dapper отдаёт datetime2 с Kind = Unspecified; без этого JSON уйдёт
-        // без «Z», и браузер сдвинет время на часовой пояс.
+        // Npgsql уже отдаёт timestamptz с Kind = Utc; фиксируем на всякий случай,
+        // чтобы JSON уходил с «Z».
         foreach (var item in items)
         {
             item.Timestamp = DateTime.SpecifyKind(item.Timestamp, DateTimeKind.Utc);

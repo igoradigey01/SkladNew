@@ -9,9 +9,9 @@
 Показываются только активные и опубликованные позиции:
 
 ```sql
-WHERE n.[Активен] = 1
-  AND n.[ПоказыватьВМагазине] = 1
-  AND t.[Опубликован] = 1
+WHERE n."Активен" = true
+  AND n."ПоказыватьВМагазине" = true
+  AND t."Опубликован" = true
 ```
 
 | Endpoint | Назначение |
@@ -25,7 +25,7 @@ WHERE n.[Активен] = 1
 | `POST /api/shop/cart/validate` | актуальные цены и наличие для корзины (read-only) |
 | `/media/...` | статика из `Media:StoragePath` |
 
-Дерево категорий — витринное (`dbo.КатегорииСайта`), не складские группы.
+Дерево категорий — витринное (`"КатегорииСайта"` в PostgreSQL), не складские группы.
 Счётчик `количествоТоваров` суммируется по поддереву; видимость наследуется
 (скрытая категория скрывает детей). `categoryId` / `categorySlug` фильтруют
 товары с учётом подкатегорий; эффективная категория товара —
@@ -71,13 +71,18 @@ Swagger: `http://localhost:5250/swagger`.
 
 ## Строка подключения (user-secrets)
 
-Ключ: `ConnectionStrings:SkladDb`. Значение не хранится в git:
+Ключ: `ConnectionStrings:SkladDb` (PostgreSQL 17 + pgvector, база `sklad_v4_1`).
+Локальное значение есть в `appsettings.Development.json`; для других окружений
+задайте User Secrets:
 
 ```bash
 cd .../SkladX01/ShopApi
 dotnet user-secrets set "ConnectionStrings:SkladDb" \
-  "Server=HOST,PORT;Database=Sklad_v4.1.1;User Id=USER;Password=***;TrustServerCertificate=True"
+  "Host=127.0.0.1;Port=5432;Database=sklad_v4_1;Username=app_client1;Password=***"
 ```
+
+ShopApi читает БД через Dapper + `Npgsql` (идентификаторы в двойных кавычках,
+`ILIKE` для поиска, `LEFT JOIN LATERAL` вместо `OUTER APPLY`).
 
 ## Примечания
 

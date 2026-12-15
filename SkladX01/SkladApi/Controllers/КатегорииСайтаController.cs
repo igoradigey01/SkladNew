@@ -1,5 +1,4 @@
-using Microsoft.AspNetCore.Mvc;
-using Microsoft.Data.SqlClient;
+﻿using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using SkladApi.Dtos;
 using SkladApi.Services;
@@ -772,7 +771,7 @@ public class КатегорииСайтаController : ControllerBase
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     private static bool IsUniqueViolation(DbUpdateException exception) =>
-        exception.InnerException is SqlException { Number: 2601 or 2627 };
+        PostgresErrors.IsUniqueViolation(exception);
 
     private sealed record ValidationResult(string Error, int StatusCode);
 }

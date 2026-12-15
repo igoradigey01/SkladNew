@@ -1,4 +1,4 @@
-using EmailService;
+﻿using EmailService;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Http.Resilience;
 using HRDB.Data;
@@ -34,6 +34,9 @@ builder.Services.Configure<EmailSettings>(
     builder.Configuration.GetSection(EmailSettings.SectionName));
 builder.Services.Configure<WhisperSettings>(
     builder.Configuration.GetSection(WhisperSettings.SectionName));
+builder.Services.AddHttpClient(
+    WhisperTranscriber.HttpClientName,
+    client => client.Timeout = Timeout.InfiniteTimeSpan);
 builder.Services.AddSingleton<IWhisperTranscriber, WhisperTranscriber>();
 builder.Services.AddScoped<IEmailSender, EmailSender>();
 
@@ -244,10 +247,10 @@ builder.Services.AddHttpClient("internet", client =>
 });
 
 builder.Services.AddDbContext<HRContext>(options =>
-    options.UseSqlServer(hrConnection));
+    options.UseNpgsql(hrConnection, o => o.UseVector()));
 
 builder.Services.AddDbContext<SkladContext>(options =>
-    options.UseSqlServer(skladConnection));
+    options.UseNpgsql(skladConnection, o => o.UseVector()));
 
 builder.Services.AddIdentity<ApplicationUser, IdentityRole>(options =>
     {
@@ -310,14 +313,21 @@ static void WarnIfWhisperMissing(WebApplication app)
 {
     var transcriber = app.Services.GetRequiredService<IWhisperTranscriber>();
 
-    if (transcriber.IsAvailable)
+    if (transcriber.IsConfigured)
     {
+        app.Logger.LogInformation(
+            "Whisper: сервер {Endpoint}, модель {Model}, таймаут {Timeout} с.",
+            transcriber.Endpoint,
+            transcriber.Model,
+            app.Configuration.GetValue<int>("Whisper:TimeoutSeconds"));
+
         return;
     }
 
     var message =
-        $"Модель Whisper не найдена: {transcriber.ModelPath}. " +
-        "/api/recognition/parse будет отвечать 503.";
+        "Сервер распознавания речи не настроен: задайте Whisper:Endpoint " +
+        "(например, http://127.0.0.1:8010). Голосовой ввод через X-01 Whisper " +
+        "и поле audio в /api/recognition/parse будут отвечать 503.";
 
     if (app.Configuration.GetValue<bool>("Whisper:Required"))
     {

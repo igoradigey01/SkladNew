@@ -1,5 +1,5 @@
-using Microsoft.AspNetCore.Mvc;
-using Microsoft.Data.SqlClient;
+﻿using Microsoft.AspNetCore.Mvc;
+using Npgsql;
 using Microsoft.EntityFrameworkCore;
 using SkladApi.Dtos;
 using SkladApi.Repositories;
@@ -152,7 +152,7 @@ public class ПоставщикController : ControllerBase
 
             return Created($"/api/suppliers/{id}/deals/{deal.Id}", deal);
         }
-        catch (SqlException exception) when (exception.Number is 2601 or 2627)
+        catch (PostgresException exception) when (PostgresErrors.IsUniqueViolation(exception))
         {
             return Conflict(new
             {
@@ -216,7 +216,7 @@ public class ПоставщикController : ControllerBase
                 dto.Возврат,
                 cancellationToken);
         }
-        catch (SqlException exception) when (exception.Number == 547)
+        catch (PostgresException exception) when (PostgresErrors.IsConstraintViolation(exception))
         {
             return Conflict(new
             {
@@ -224,15 +224,15 @@ public class ПоставщикController : ControllerBase
                 detail = exception.Message,
             });
         }
-        catch (SqlException exception) when (exception.Number >= 50000)
+        catch (PostgresException exception) when (PostgresErrors.IsTriggerRejection(exception))
         {
             return BadRequest(new { error = exception.Message });
         }
-        catch (SqlException exception)
+        catch (PostgresException exception)
         {
             return StatusCode(
                 StatusCodes.Status503ServiceUnavailable,
-                new { error = "База данных недоступна: проверьте SQL Server.", detail = exception.Message });
+                new { error = "База данных недоступна: проверьте PostgreSQL.", detail = exception.Message });
         }
 
         return result.Статус switch
@@ -296,7 +296,7 @@ public class ПоставщикController : ControllerBase
             result = await _отданныеДеньгиRepository.CreateAsync(
                 dealId, dto, cancellationToken);
         }
-        catch (SqlException exception) when (exception.Number == 547)
+        catch (PostgresException exception) when (PostgresErrors.IsConstraintViolation(exception))
         {
             return Conflict(new
             {
@@ -304,15 +304,15 @@ public class ПоставщикController : ControllerBase
                 detail = exception.Message,
             });
         }
-        catch (SqlException exception) when (exception.Number >= 50000)
+        catch (PostgresException exception) when (PostgresErrors.IsTriggerRejection(exception))
         {
             return BadRequest(new { error = exception.Message });
         }
-        catch (SqlException exception)
+        catch (PostgresException exception)
         {
             return StatusCode(
                 StatusCodes.Status503ServiceUnavailable,
-                new { error = "База данных недоступна: проверьте SQL Server.", detail = exception.Message });
+                new { error = "База данных недоступна: проверьте PostgreSQL.", detail = exception.Message });
         }
 
         return result.Статус switch

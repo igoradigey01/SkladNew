@@ -1,7 +1,7 @@
-using System.Net;
+﻿using System.Net;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Data.SqlClient;
+using Npgsql;
 
 namespace SkladApi.Services;
 
@@ -41,7 +41,7 @@ public sealed class GlobalExceptionHandler : IExceptionHandler
                 (HttpStatusCode.Forbidden, "Доступ запрещён"),
             KeyNotFoundException =>
                 (HttpStatusCode.NotFound, "Ресурс не найден"),
-            SqlException =>
+            NpgsqlException =>
                 (HttpStatusCode.ServiceUnavailable, "База данных недоступна"),
             _ =>
                 (HttpStatusCode.InternalServerError, "Внутренняя ошибка сервера")

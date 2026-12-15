@@ -1,8 +1,9 @@
 using Dapper;
-using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Options;
+using Npgsql;
 using ShopApi.Dtos;
 using ShopApi.Services;
+using SkladDB.Data;
 
 namespace ShopApi.Repositories;
 
@@ -28,7 +29,7 @@ public class ShopCatalogRepository : IShopCatalogRepository
     public async Task<КаталогСайтаDto> GetCategoryTreeAsync(
         CancellationToken cancellationToken = default)
     {
-        await using var connection = new SqlConnection(_connectionString);
+        await using var connection = PostgresConnections.CreateConnection(_connectionString);
         var categories = await LoadVisibleCategoryTreeAsync(connection, cancellationToken);
 
         return new КаталогСайтаDto
@@ -46,7 +47,7 @@ public class ShopCatalogRepository : IShopCatalogRepository
             return null;
         }
 
-        await using var connection = new SqlConnection(_connectionString);
+        await using var connection = PostgresConnections.CreateConnection(_connectionString);
         var rows = await LoadCategoryRowsAsync(connection, cancellationToken);
         var visibleIds = GetVisibleCategoryIds(rows);
         var value = slugOrId.Trim();
@@ -82,50 +83,52 @@ public class ShopCatalogRepository : IShopCatalogRepository
         CancellationToken cancellationToken = default)
     {
         const string sql = """
-            SELECT n.[Id] AS Id,
-                   t.[Slug] AS Slug,
-                   COALESCE(NULLIF(t.[НазваниеВитрины], N''), n.[Название]) AS Название,
-                   COALESCE(NULLIF(t.[КраткоеОписание], N''), n.[КраткоеНазвание]) AS КраткоеОписание,
-                   n.[ЦенаПродажная] AS Цена,
-                   n.[ГруппаId] AS ГруппаId,
-                   g.[Название] AS Группа,
-                   COALESCE(e.[Сокращение], e.[Название]) AS ЕдИзм,
-                   COALESCE(f.[ОтносительныйПуть], w.[ОтносительныйПуть]) AS ФотоПуть
-            FROM dbo.[Номенклатура] n
-            JOIN dbo.[ТоварВитрины] t ON t.[НоменклатураId] = n.[Id]
-            LEFT JOIN dbo.[ГруппаНоменклатуры] g ON g.[Id] = n.[ГруппаId]
-            LEFT JOIN dbo.[КатегорииСайта] c ON c.[СкладскаяГруппаId] = n.[ГруппаId]
-            LEFT JOIN dbo.[ЕдИзмерения] e ON e.[Id] = n.[БазоваяЕдИзмId]
-            OUTER APPLY (
-                SELECT TOP 1 photo.[ОтносительныйПуть]
-                FROM dbo.[ФотоВитрины] photo
-                WHERE photo.[НоменклатураId] = n.[Id]
-                ORDER BY photo.[ЭтоГлавное] DESC, photo.[Порядок], photo.[Id]
-            ) f
-            OUTER APPLY (
-                SELECT TOP 1 warehouse.[ОтносительныйПуть]
-                FROM dbo.[ФотоНоменклатуры] warehouse
-                WHERE warehouse.[НоменклатураId] = n.[Id]
-            ) w
-            WHERE n.[Активен] = 1
-              AND n.[ПоказыватьВМагазине] = 1
-              AND t.[Опубликован] = 1
-              AND (@groupId IS NULL OR n.[ГруппаId] = @groupId)
-              AND (@filterByCategory = 0
-                   OR COALESCE(t.[КатегорияСайтаId], c.[Id]) IN @categoryIds)
-              AND (@q IS NULL
-                   OR COALESCE(NULLIF(t.[НазваниеВитрины], N''), n.[Название]) LIKE @like ESCAPE '\'
-                   OR n.[Артикул] LIKE @like ESCAPE '\'
-                   OR COALESCE(NULLIF(t.[КраткоеОписание], N''), n.[КраткоеНазвание]) LIKE @like ESCAPE '\')
-            ORDER BY t.[Порядок],
-                     COALESCE(NULLIF(t.[НазваниеВитрины], N''), n.[Название]),
-                     n.[Id]
-            OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY
+            SELECT n."Id" AS "Id",
+                   t."Slug" AS "Slug",
+                   COALESCE(NULLIF(t."НазваниеВитрины", ''), n."Название") AS "Название",
+                   COALESCE(NULLIF(t."КраткоеОписание", ''), n."КраткоеНазвание") AS "КраткоеОписание",
+                   n."ЦенаПродажная" AS "Цена",
+                   n."ГруппаId" AS "ГруппаId",
+                   g."Название" AS "Группа",
+                   COALESCE(e."Сокращение", e."Название") AS "ЕдИзм",
+                   COALESCE(f."ОтносительныйПуть", w."ОтносительныйПуть") AS "ФотоПуть"
+            FROM "Номенклатура" n
+            JOIN "ТоварВитрины" t ON t."НоменклатураId" = n."Id"
+            LEFT JOIN "ГруппаНоменклатуры" g ON g."Id" = n."ГруппаId"
+            LEFT JOIN "КатегорииСайта" c ON c."СкладскаяГруппаId" = n."ГруппаId"
+            LEFT JOIN "ЕдИзмерения" e ON e."Id" = n."БазоваяЕдИзмId"
+            LEFT JOIN LATERAL (
+                SELECT photo."ОтносительныйПуть"
+                FROM "ФотоВитрины" photo
+                WHERE photo."НоменклатураId" = n."Id"
+                ORDER BY photo."ЭтоГлавное" DESC, photo."Порядок", photo."Id"
+                LIMIT 1
+            ) f ON true
+            LEFT JOIN LATERAL (
+                SELECT warehouse."ОтносительныйПуть"
+                FROM "ФотоНоменклатуры" warehouse
+                WHERE warehouse."НоменклатураId" = n."Id"
+                LIMIT 1
+            ) w ON true
+            WHERE n."Активен" = true
+              AND n."ПоказыватьВМагазине" = true
+              AND t."Опубликован" = true
+              AND (@groupId = 0 OR n."ГруппаId" = @groupId)
+              AND (@filterByCategory = false
+                   OR COALESCE(t."КатегорияСайтаId", c."Id") = ANY(@categoryIds))
+              AND (@q = ''
+                   OR COALESCE(NULLIF(t."НазваниеВитрины", ''), n."Название") ILIKE @like ESCAPE '\'
+                   OR n."Артикул" ILIKE @like ESCAPE '\'
+                   OR COALESCE(NULLIF(t."КраткоеОписание", ''), n."КраткоеНазвание") ILIKE @like ESCAPE '\')
+            ORDER BY t."Порядок",
+                     COALESCE(NULLIF(t."НазваниеВитрины", ''), n."Название"),
+                     n."Id"
+            LIMIT @limit OFFSET @offset
             """;
 
         var text = string.IsNullOrWhiteSpace(q) ? null : q.Trim();
 
-        await using var connection = new SqlConnection(_connectionString);
+        await using var connection = PostgresConnections.CreateConnection(_connectionString);
 
         var filterByCategory = false;
         var categoryIds = new[] { -1 };
@@ -170,11 +173,11 @@ public class ShopCatalogRepository : IShopCatalogRepository
                 {
                     limit = Math.Clamp(limit, 1, 200),
                     offset = Math.Max(offset, 0),
-                    groupId,
+                    groupId = groupId ?? 0,
                     filterByCategory,
                     categoryIds,
-                    q = text,
-                    like = text is null ? null : $"%{EscapeLike(text)}%",
+                    q = text ?? string.Empty,
+                    like = text is null ? string.Empty : $"%{EscapeLike(text)}%",
                 },
                 cancellationToken: cancellationToken));
 
@@ -200,67 +203,65 @@ public class ShopCatalogRepository : IShopCatalogRepository
         CancellationToken cancellationToken = default)
     {
         const string sql = """
-            SELECT n.[Id] AS Id,
-                   t.[Slug] AS Slug,
-                   COALESCE(NULLIF(t.[НазваниеВитрины], N''), n.[Название]) AS Название,
-                   COALESCE(NULLIF(t.[КраткоеОписание], N''), n.[КраткоеНазвание]) AS КраткоеОписание,
-                   COALESCE(NULLIF(t.[ПолноеОписание], N''), n.[Описание]) AS ПолноеОписание,
-                   COALESCE(NULLIF(t.[MetaTitle], N''),
-                            COALESCE(NULLIF(t.[НазваниеВитрины], N''), n.[Название])) AS MetaTitle,
-                   COALESCE(NULLIF(t.[SeoОписание], N''),
-                            NULLIF(t.[КраткоеОписание], N''),
-                            n.[КраткоеНазвание]) AS MetaDescription,
-                   n.[ЦенаПродажная] AS Цена,
-                   n.[ГруппаId] AS ГруппаId,
-                   g.[Название] AS Группа,
-                   COALESCE(e.[Сокращение], e.[Название]) AS ЕдИзм,
-                   ty.[Название] AS Тип,
-                   COALESCE(f.[ОтносительныйПуть], w.[ОтносительныйПуть]) AS ФотоПуть,
-                   COALESCE(stock.[Остаток], 0) AS Остаток,
-                   cat.[Id] AS КатегорияId,
-                   cat.[Название] AS Категория,
-                   cat.[Slug] AS КатегорияSlug
-            FROM dbo.[Номенклатура] n
-            JOIN dbo.[ТоварВитрины] t ON t.[НоменклатураId] = n.[Id]
-            LEFT JOIN dbo.[ГруппаНоменклатуры] g ON g.[Id] = n.[ГруппаId]
-            LEFT JOIN dbo.[ЕдИзмерения] e ON e.[Id] = n.[БазоваяЕдИзмId]
-            LEFT JOIN dbo.[ТипНоменклатуры] ty ON ty.[Id] = n.[ТипId]
-            OUTER APPLY (
-                SELECT TOP 1 photo.[ОтносительныйПуть]
-                FROM dbo.[ФотоВитрины] photo
-                WHERE photo.[НоменклатураId] = n.[Id]
-                ORDER BY photo.[ЭтоГлавное] DESC, photo.[Порядок], photo.[Id]
-            ) f
-            OUTER APPLY (
-                SELECT TOP 1 warehouse.[ОтносительныйПуть]
-                FROM dbo.[ФотоНоменклатуры] warehouse
-                WHERE warehouse.[НоменклатураId] = n.[Id]
-            ) w
-            OUTER APPLY (
-                SELECT TOP 1 c.[Id], c.[Название], c.[Slug]
-                FROM dbo.[КатегорииСайта] c
-                WHERE c.[Id] = t.[КатегорияСайтаId]
-                   OR (t.[КатегорияСайтаId] IS NULL
-                       AND c.[СкладскаяГруппаId] = n.[ГруппаId])
-                ORDER BY CASE WHEN c.[Id] = t.[КатегорияСайтаId] THEN 0 ELSE 1 END
-            ) cat
-            OUTER APPLY (
-                SELECT COALESCE(
-                           (SELECT SUM(p.[Quantity])
-                            FROM dbo.[Приход] p
-                            WHERE p.[НоменклатураId] = n.[Id]), 0)
-                     - COALESCE(
-                           (SELECT SUM(r.[Quantity])
-                            FROM dbo.[Расход] r
-                            WHERE r.[НоменклатураId] = n.[Id]), 0) AS [Остаток]
-            ) stock
-            WHERE n.[Id] = @id
-              AND n.[Активен] = 1
-              AND n.[ПоказыватьВМагазине] = 1
-              AND t.[Опубликован] = 1
+            SELECT n."Id" AS "Id",
+                   t."Slug" AS "Slug",
+                   COALESCE(NULLIF(t."НазваниеВитрины", ''), n."Название") AS "Название",
+                   COALESCE(NULLIF(t."КраткоеОписание", ''), n."КраткоеНазвание") AS "КраткоеОписание",
+                   COALESCE(NULLIF(t."ПолноеОписание", ''), n."Описание") AS "ПолноеОписание",
+                   COALESCE(NULLIF(t."MetaTitle", ''),
+                            COALESCE(NULLIF(t."НазваниеВитрины", ''), n."Название")) AS "MetaTitle",
+                   COALESCE(NULLIF(t."SeoОписание", ''),
+                            NULLIF(t."КраткоеОписание", ''),
+                            n."КраткоеНазвание") AS "MetaDescription",
+                   n."ЦенаПродажная" AS "Цена",
+                   n."ГруппаId" AS "ГруппаId",
+                   g."Название" AS "Группа",
+                   COALESCE(e."Сокращение", e."Название") AS "ЕдИзм",
+                   ty."Название" AS "Тип",
+                   COALESCE(f."ОтносительныйПуть", w."ОтносительныйПуть") AS "ФотоПуть",
+                   (COALESCE((SELECT SUM(p."Quantity")
+                              FROM "Приход" p
+                              WHERE p."НоменклатураId" = n."Id"), 0)
+                    - COALESCE((SELECT SUM(r."Quantity")
+                                FROM "Расход" r
+                                WHERE r."НоменклатураId" = n."Id"), 0))::numeric(18, 3) AS "Остаток",
+                   cat."Id" AS "КатегорияId",
+                   cat."Название" AS "Категория",
+                   cat."Slug" AS "КатегорияSlug"
+            FROM "Номенклатура" n
+            JOIN "ТоварВитрины" t ON t."НоменклатураId" = n."Id"
+            LEFT JOIN "ГруппаНоменклатуры" g ON g."Id" = n."ГруппаId"
+            LEFT JOIN "ЕдИзмерения" e ON e."Id" = n."БазоваяЕдИзмId"
+            LEFT JOIN "ТипНоменклатуры" ty ON ty."Id" = n."ТипId"
+            LEFT JOIN LATERAL (
+                SELECT photo."ОтносительныйПуть"
+                FROM "ФотоВитрины" photo
+                WHERE photo."НоменклатураId" = n."Id"
+                ORDER BY photo."ЭтоГлавное" DESC, photo."Порядок", photo."Id"
+                LIMIT 1
+            ) f ON true
+            LEFT JOIN LATERAL (
+                SELECT warehouse."ОтносительныйПуть"
+                FROM "ФотоНоменклатуры" warehouse
+                WHERE warehouse."НоменклатураId" = n."Id"
+                LIMIT 1
+            ) w ON true
+            LEFT JOIN LATERAL (
+                SELECT c."Id", c."Название", c."Slug"
+                FROM "КатегорииСайта" c
+                WHERE c."Id" = t."КатегорияСайтаId"
+                   OR (t."КатегорияСайтаId" IS NULL
+                       AND c."СкладскаяГруппаId" = n."ГруппаId")
+                ORDER BY CASE WHEN c."Id" = t."КатегорияСайтаId" THEN 0 ELSE 1 END
+                LIMIT 1
+            ) cat ON true
+            WHERE n."Id" = @id
+              AND n."Активен" = true
+              AND n."ПоказыватьВМагазине" = true
+              AND t."Опубликован" = true
             """;
 
-        await using var connection = new SqlConnection(_connectionString);
+        await using var connection = PostgresConnections.CreateConnection(_connectionString);
         var row = await connection.QuerySingleOrDefaultAsync<ТоварRow>(
             new CommandDefinition(sql, new { id }, cancellationToken: cancellationToken));
 
@@ -272,67 +273,65 @@ public class ShopCatalogRepository : IShopCatalogRepository
         CancellationToken cancellationToken = default)
     {
         const string sql = """
-            SELECT n.[Id] AS Id,
-                   t.[Slug] AS Slug,
-                   COALESCE(NULLIF(t.[НазваниеВитрины], N''), n.[Название]) AS Название,
-                   COALESCE(NULLIF(t.[КраткоеОписание], N''), n.[КраткоеНазвание]) AS КраткоеОписание,
-                   COALESCE(NULLIF(t.[ПолноеОписание], N''), n.[Описание]) AS ПолноеОписание,
-                   COALESCE(NULLIF(t.[MetaTitle], N''),
-                            COALESCE(NULLIF(t.[НазваниеВитрины], N''), n.[Название])) AS MetaTitle,
-                   COALESCE(NULLIF(t.[SeoОписание], N''),
-                            NULLIF(t.[КраткоеОписание], N''),
-                            n.[КраткоеНазвание]) AS MetaDescription,
-                   n.[ЦенаПродажная] AS Цена,
-                   n.[ГруппаId] AS ГруппаId,
-                   g.[Название] AS Группа,
-                   COALESCE(e.[Сокращение], e.[Название]) AS ЕдИзм,
-                   ty.[Название] AS Тип,
-                   COALESCE(f.[ОтносительныйПуть], w.[ОтносительныйПуть]) AS ФотоПуть,
-                   COALESCE(stock.[Остаток], 0) AS Остаток,
-                   cat.[Id] AS КатегорияId,
-                   cat.[Название] AS Категория,
-                   cat.[Slug] AS КатегорияSlug
-            FROM dbo.[Номенклатура] n
-            JOIN dbo.[ТоварВитрины] t ON t.[НоменклатураId] = n.[Id]
-            LEFT JOIN dbo.[ГруппаНоменклатуры] g ON g.[Id] = n.[ГруппаId]
-            LEFT JOIN dbo.[ЕдИзмерения] e ON e.[Id] = n.[БазоваяЕдИзмId]
-            LEFT JOIN dbo.[ТипНоменклатуры] ty ON ty.[Id] = n.[ТипId]
-            OUTER APPLY (
-                SELECT TOP 1 photo.[ОтносительныйПуть]
-                FROM dbo.[ФотоВитрины] photo
-                WHERE photo.[НоменклатураId] = n.[Id]
-                ORDER BY photo.[ЭтоГлавное] DESC, photo.[Порядок], photo.[Id]
-            ) f
-            OUTER APPLY (
-                SELECT TOP 1 warehouse.[ОтносительныйПуть]
-                FROM dbo.[ФотоНоменклатуры] warehouse
-                WHERE warehouse.[НоменклатураId] = n.[Id]
-            ) w
-            OUTER APPLY (
-                SELECT TOP 1 c.[Id], c.[Название], c.[Slug]
-                FROM dbo.[КатегорииСайта] c
-                WHERE c.[Id] = t.[КатегорияСайтаId]
-                   OR (t.[КатегорияСайтаId] IS NULL
-                       AND c.[СкладскаяГруппаId] = n.[ГруппаId])
-                ORDER BY CASE WHEN c.[Id] = t.[КатегорияСайтаId] THEN 0 ELSE 1 END
-            ) cat
-            OUTER APPLY (
-                SELECT COALESCE(
-                           (SELECT SUM(p.[Quantity])
-                            FROM dbo.[Приход] p
-                            WHERE p.[НоменклатураId] = n.[Id]), 0)
-                     - COALESCE(
-                           (SELECT SUM(r.[Quantity])
-                            FROM dbo.[Расход] r
-                            WHERE r.[НоменклатураId] = n.[Id]), 0) AS [Остаток]
-            ) stock
-            WHERE t.[Slug] = @slug
-              AND n.[Активен] = 1
-              AND n.[ПоказыватьВМагазине] = 1
-              AND t.[Опубликован] = 1
+            SELECT n."Id" AS "Id",
+                   t."Slug" AS "Slug",
+                   COALESCE(NULLIF(t."НазваниеВитрины", ''), n."Название") AS "Название",
+                   COALESCE(NULLIF(t."КраткоеОписание", ''), n."КраткоеНазвание") AS "КраткоеОписание",
+                   COALESCE(NULLIF(t."ПолноеОписание", ''), n."Описание") AS "ПолноеОписание",
+                   COALESCE(NULLIF(t."MetaTitle", ''),
+                            COALESCE(NULLIF(t."НазваниеВитрины", ''), n."Название")) AS "MetaTitle",
+                   COALESCE(NULLIF(t."SeoОписание", ''),
+                            NULLIF(t."КраткоеОписание", ''),
+                            n."КраткоеНазвание") AS "MetaDescription",
+                   n."ЦенаПродажная" AS "Цена",
+                   n."ГруппаId" AS "ГруппаId",
+                   g."Название" AS "Группа",
+                   COALESCE(e."Сокращение", e."Название") AS "ЕдИзм",
+                   ty."Название" AS "Тип",
+                   COALESCE(f."ОтносительныйПуть", w."ОтносительныйПуть") AS "ФотоПуть",
+                   (COALESCE((SELECT SUM(p."Quantity")
+                              FROM "Приход" p
+                              WHERE p."НоменклатураId" = n."Id"), 0)
+                    - COALESCE((SELECT SUM(r."Quantity")
+                                FROM "Расход" r
+                                WHERE r."НоменклатураId" = n."Id"), 0))::numeric(18, 3) AS "Остаток",
+                   cat."Id" AS "КатегорияId",
+                   cat."Название" AS "Категория",
+                   cat."Slug" AS "КатегорияSlug"
+            FROM "Номенклатура" n
+            JOIN "ТоварВитрины" t ON t."НоменклатураId" = n."Id"
+            LEFT JOIN "ГруппаНоменклатуры" g ON g."Id" = n."ГруппаId"
+            LEFT JOIN "ЕдИзмерения" e ON e."Id" = n."БазоваяЕдИзмId"
+            LEFT JOIN "ТипНоменклатуры" ty ON ty."Id" = n."ТипId"
+            LEFT JOIN LATERAL (
+                SELECT photo."ОтносительныйПуть"
+                FROM "ФотоВитрины" photo
+                WHERE photo."НоменклатураId" = n."Id"
+                ORDER BY photo."ЭтоГлавное" DESC, photo."Порядок", photo."Id"
+                LIMIT 1
+            ) f ON true
+            LEFT JOIN LATERAL (
+                SELECT warehouse."ОтносительныйПуть"
+                FROM "ФотоНоменклатуры" warehouse
+                WHERE warehouse."НоменклатураId" = n."Id"
+                LIMIT 1
+            ) w ON true
+            LEFT JOIN LATERAL (
+                SELECT c."Id", c."Название", c."Slug"
+                FROM "КатегорииСайта" c
+                WHERE c."Id" = t."КатегорияСайтаId"
+                   OR (t."КатегорияСайтаId" IS NULL
+                       AND c."СкладскаяГруппаId" = n."ГруппаId")
+                ORDER BY CASE WHEN c."Id" = t."КатегорияСайтаId" THEN 0 ELSE 1 END
+                LIMIT 1
+            ) cat ON true
+            WHERE t."Slug" = @slug
+              AND n."Активен" = true
+              AND n."ПоказыватьВМагазине" = true
+              AND t."Опубликован" = true
             """;
 
-        await using var connection = new SqlConnection(_connectionString);
+        await using var connection = PostgresConnections.CreateConnection(_connectionString);
         var row = await connection.QuerySingleOrDefaultAsync<ТоварRow>(
             new CommandDefinition(sql, new { slug }, cancellationToken: cancellationToken));
 
@@ -343,7 +342,7 @@ public class ShopCatalogRepository : IShopCatalogRepository
         int nomenclatureId,
         CancellationToken cancellationToken = default)
     {
-        await using var connection = new SqlConnection(_connectionString);
+        await using var connection = PostgresConnections.CreateConnection(_connectionString);
 
         return await LoadPhotosAsync(connection, nomenclatureId, cancellationToken);
     }
@@ -369,44 +368,41 @@ public class ShopCatalogRepository : IShopCatalogRepository
         }
 
         const string sql = """
-            SELECT n.[Id] AS Id,
-                   t.[Slug] AS Slug,
-                   COALESCE(NULLIF(t.[НазваниеВитрины], N''), n.[Название]) AS Название,
-                   n.[ЦенаПродажная] AS Цена,
-                   ty.[Название] AS Тип,
-                   COALESCE(f.[ОтносительныйПуть], w.[ОтносительныйПуть]) AS ФотоПуть,
-                   COALESCE(stock.[Остаток], 0) AS Остаток
-            FROM dbo.[Номенклатура] n
-            JOIN dbo.[ТоварВитрины] t ON t.[НоменклатураId] = n.[Id]
-            LEFT JOIN dbo.[ТипНоменклатуры] ty ON ty.[Id] = n.[ТипId]
-            OUTER APPLY (
-                SELECT TOP 1 photo.[ОтносительныйПуть]
-                FROM dbo.[ФотоВитрины] photo
-                WHERE photo.[НоменклатураId] = n.[Id]
-                ORDER BY photo.[ЭтоГлавное] DESC, photo.[Порядок], photo.[Id]
-            ) f
-            OUTER APPLY (
-                SELECT TOP 1 warehouse.[ОтносительныйПуть]
-                FROM dbo.[ФотоНоменклатуры] warehouse
-                WHERE warehouse.[НоменклатураId] = n.[Id]
-            ) w
-            OUTER APPLY (
-                SELECT COALESCE(
-                           (SELECT SUM(p.[Quantity])
-                            FROM dbo.[Приход] p
-                            WHERE p.[НоменклатураId] = n.[Id]), 0)
-                     - COALESCE(
-                           (SELECT SUM(r.[Quantity])
-                            FROM dbo.[Расход] r
-                            WHERE r.[НоменклатураId] = n.[Id]), 0) AS [Остаток]
-            ) stock
-            WHERE n.[Id] IN @ids
-              AND n.[Активен] = 1
-              AND n.[ПоказыватьВМагазине] = 1
-              AND t.[Опубликован] = 1
+            SELECT n."Id" AS "Id",
+                   t."Slug" AS "Slug",
+                   COALESCE(NULLIF(t."НазваниеВитрины", ''), n."Название") AS "Название",
+                   n."ЦенаПродажная" AS "Цена",
+                   ty."Название" AS "Тип",
+                   COALESCE(f."ОтносительныйПуть", w."ОтносительныйПуть") AS "ФотоПуть",
+                   (COALESCE((SELECT SUM(p."Quantity")
+                              FROM "Приход" p
+                              WHERE p."НоменклатураId" = n."Id"), 0)
+                    - COALESCE((SELECT SUM(r."Quantity")
+                                FROM "Расход" r
+                                WHERE r."НоменклатураId" = n."Id"), 0))::numeric(18, 3) AS "Остаток"
+            FROM "Номенклатура" n
+            JOIN "ТоварВитрины" t ON t."НоменклатураId" = n."Id"
+            LEFT JOIN "ТипНоменклатуры" ty ON ty."Id" = n."ТипId"
+            LEFT JOIN LATERAL (
+                SELECT photo."ОтносительныйПуть"
+                FROM "ФотоВитрины" photo
+                WHERE photo."НоменклатураId" = n."Id"
+                ORDER BY photo."ЭтоГлавное" DESC, photo."Порядок", photo."Id"
+                LIMIT 1
+            ) f ON true
+            LEFT JOIN LATERAL (
+                SELECT warehouse."ОтносительныйПуть"
+                FROM "ФотоНоменклатуры" warehouse
+                WHERE warehouse."НоменклатураId" = n."Id"
+                LIMIT 1
+            ) w ON true
+            WHERE n."Id" = ANY(@ids)
+              AND n."Активен" = true
+              AND n."ПоказыватьВМагазине" = true
+              AND t."Опубликован" = true
             """;
 
-        await using var connection = new SqlConnection(_connectionString);
+        await using var connection = PostgresConnections.CreateConnection(_connectionString);
         var rows = (await connection.QueryAsync<КорзинаRow>(
             new CommandDefinition(
                 sql,
@@ -488,7 +484,7 @@ public class ShopCatalogRepository : IShopCatalogRepository
     }
 
     private async Task<IReadOnlyList<КатегорияСайтаВитриныDto>> LoadVisibleCategoryTreeAsync(
-        SqlConnection connection,
+        NpgsqlConnection connection,
         CancellationToken cancellationToken)
     {
         var rows = await LoadCategoryRowsAsync(connection, cancellationToken);
@@ -515,18 +511,18 @@ public class ShopCatalogRepository : IShopCatalogRepository
     }
 
     private static async Task<List<КатегорияРяд>> LoadCategoryRowsAsync(
-        SqlConnection connection,
+        NpgsqlConnection connection,
         CancellationToken cancellationToken)
     {
         const string sql = """
-            SELECT [Id] AS Id,
-                   [РодительId] AS РодительId,
-                   [Название] AS Название,
-                   [Slug] AS Slug,
-                   [ОбложкаПуть] AS ОбложкаПуть,
-                   [Порядок] AS Порядок,
-                   [Показывать] AS Показывать
-            FROM dbo.[КатегорииСайта]
+            SELECT "Id" AS "Id",
+                   "РодительId" AS "РодительId",
+                   "Название" AS "Название",
+                   "Slug" AS "Slug",
+                   "ОбложкаПуть" AS "ОбложкаПуть",
+                   "Порядок" AS "Порядок",
+                   "Показывать" AS "Показывать"
+            FROM "КатегорииСайта"
             """;
 
         var rows = await connection.QueryAsync<КатегорияРяд>(
@@ -583,19 +579,19 @@ public class ShopCatalogRepository : IShopCatalogRepository
     }
 
     private static async Task<Dictionary<int, int>> LoadPublishedCountsAsync(
-        SqlConnection connection,
+        NpgsqlConnection connection,
         CancellationToken cancellationToken)
     {
         const string sql = """
-            SELECT COALESCE(t.[КатегорияСайтаId], c.[Id]) AS КатегорияId,
-                   COUNT(*) AS Количество
-            FROM dbo.[Номенклатура] n
-            JOIN dbo.[ТоварВитрины] t ON t.[НоменклатураId] = n.[Id]
-            LEFT JOIN dbo.[КатегорииСайта] c ON c.[СкладскаяГруппаId] = n.[ГруппаId]
-            WHERE n.[Активен] = 1
-              AND n.[ПоказыватьВМагазине] = 1
-              AND t.[Опубликован] = 1
-            GROUP BY COALESCE(t.[КатегорияСайтаId], c.[Id])
+            SELECT COALESCE(t."КатегорияСайтаId", c."Id") AS "КатегорияId",
+                   COUNT(*)::int AS "Количество"
+            FROM "Номенклатура" n
+            JOIN "ТоварВитрины" t ON t."НоменклатураId" = n."Id"
+            LEFT JOIN "КатегорииСайта" c ON c."СкладскаяГруппаId" = n."ГруппаId"
+            WHERE n."Активен" = true
+              AND n."ПоказыватьВМагазине" = true
+              AND t."Опубликован" = true
+            GROUP BY COALESCE(t."КатегорияСайтаId", c."Id")
             """;
 
         var rows = await connection.QueryAsync<КатегорияСчётчикРяд>(
@@ -659,7 +655,7 @@ public class ShopCatalogRepository : IShopCatalogRepository
     }
 
     private async Task<ТоварВитриныDto> BuildProductAsync(
-        SqlConnection connection,
+        NpgsqlConnection connection,
         ТоварRow row,
         CancellationToken cancellationToken)
     {
@@ -690,26 +686,26 @@ public class ShopCatalogRepository : IShopCatalogRepository
     }
 
     private async Task<IReadOnlyList<ФотоСсылкаDto>> LoadPhotosAsync(
-        SqlConnection connection,
+        NpgsqlConnection connection,
         int nomenclatureId,
         CancellationToken cancellationToken)
     {
         const string webshopSql = """
-            SELECT [Id] AS Id,
-                   [ОтносительныйПуть] AS ОтносительныйПуть,
-                   [Alt] AS Alt,
-                   [ЭтоГлавное] AS ЭтоГлавное,
-                   [Порядок] AS Порядок
-            FROM dbo.[ФотоВитрины]
-            WHERE [НоменклатураId] = @id
-            ORDER BY [ЭтоГлавное] DESC, [Порядок], [Id]
+            SELECT "Id" AS "Id",
+                   "ОтносительныйПуть" AS "ОтносительныйПуть",
+                   "Alt" AS "Alt",
+                   "ЭтоГлавное" AS "ЭтоГлавное",
+                   "Порядок" AS "Порядок"
+            FROM "ФотоВитрины"
+            WHERE "НоменклатураId" = @id
+            ORDER BY "ЭтоГлавное" DESC, "Порядок", "Id"
             """;
 
         const string warehouseSql = """
-            SELECT [ОтносительныйПуть] AS ОтносительныйПуть,
-                   [ОригинальноеИмя] AS ОригинальноеИмя
-            FROM dbo.[ФотоНоменклатуры]
-            WHERE [НоменклатураId] = @id
+            SELECT "ОтносительныйПуть" AS "ОтносительныйПуть",
+                   "ОригинальноеИмя" AS "ОригинальноеИмя"
+            FROM "ФотоНоменклатуры"
+            WHERE "НоменклатураId" = @id
             """;
 
         var photos = (await connection.QueryAsync<ФотоРяд>(
@@ -755,18 +751,18 @@ public class ShopCatalogRepository : IShopCatalogRepository
     }
 
     private static async Task<IReadOnlyList<АтрибутВитриныDto>> LoadAttributesAsync(
-        SqlConnection connection,
+        NpgsqlConnection connection,
         int nomenclatureId,
         CancellationToken cancellationToken)
     {
         const string sql = """
-            SELECT a.[Название] AS Название,
-                   v.[Значение] AS Значение,
-                   v.[Порядок] AS Порядок
-            FROM dbo.[ЗначениеВитринногоАтрибута] v
-            JOIN dbo.[ВитринныйАтрибут] a ON a.[Id] = v.[АтрибутId]
-            WHERE v.[НоменклатураId] = @id
-            ORDER BY a.[Порядок], v.[Порядок], a.[Название]
+            SELECT a."Название" AS "Название",
+                   v."Значение" AS "Значение",
+                   v."Порядок" AS "Порядок"
+            FROM "ЗначениеВитринногоАтрибута" v
+            JOIN "ВитринныйАтрибут" a ON a."Id" = v."АтрибутId"
+            WHERE v."НоменклатураId" = @id
+            ORDER BY a."Порядок", v."Порядок", a."Название"
             """;
 
         var rows = await connection.QueryAsync<АтрибутВитриныDto>(

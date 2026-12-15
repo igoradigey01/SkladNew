@@ -1,7 +1,7 @@
 using Dapper;
-using Microsoft.Data.SqlClient;
-using Microsoft.Extensions.Configuration;
+using Npgsql;
 using SkladApi.Dtos;
+using SkladDB.Data;
 
 namespace SkladApi.Repositories;
 
@@ -26,12 +26,12 @@ public class СкладRepository : IСкладRepository
     public async Task<IReadOnlyList<СкладDto>> GetAllAsync()
     {
         const string sql = """
-            SELECT [Id], [Название], [Псевдоним]
-            FROM dbo.[Склад]
-            ORDER BY [Название]
+            SELECT "Id", "Название", "Псевдоним"
+            FROM "Склад"
+            ORDER BY "Название"
             """;
 
-        await using var connection = new SqlConnection(_connectionString);
+        await using var connection = PostgresConnections.CreateConnection(_connectionString);
         var warehouses = await connection.QueryAsync<СкладDto>(sql);
 
         return warehouses.ToList();
