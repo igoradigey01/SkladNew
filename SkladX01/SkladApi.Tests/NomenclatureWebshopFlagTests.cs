@@ -1,5 +1,6 @@
-using Microsoft.AspNetCore.Mvc;
+﻿using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging.Abstractions;
+using Pgvector;
 using SkladApi.Controllers;
 using SkladApi.Dtos;
 using SkladApi.Repositories;
@@ -90,10 +91,14 @@ public class NomenclatureWebshopFlagTests
         public Task<IReadOnlyList<НоменклатураВекторDto>> GetWithVectorAsync() =>
             Task.FromResult<IReadOnlyList<НоменклатураВекторDto>>([]);
 
+        public Task<IReadOnlyList<НоменклатураВекторDto>> SearchByVectorAsync(
+            Vector query, int limit) =>
+            Task.FromResult<IReadOnlyList<НоменклатураВекторDto>>([]);
+
         public Task<(int Total, int WithVector)> GetVectorStatsAsync() =>
             Task.FromResult((0, 0));
 
-        public Task UpdateVectorAsync(int id, byte[] vector) => Task.CompletedTask;
+        public Task UpdateVectorAsync(int id, Vector vector) => Task.CompletedTask;
 
         public Task<IReadOnlyList<НоменклатураQuickDto>> QuickSearchAsync(
             string query, int limit) =>

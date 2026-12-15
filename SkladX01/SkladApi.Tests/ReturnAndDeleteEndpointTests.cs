@@ -353,7 +353,8 @@ public class ReturnAndDeleteEndpointTests
         public Task<МеткаРасчетDto> CreateAsync(
             int clientId,
             DateTime? date,
-            string? comment) =>
+            string? comment,
+            string? number = null) =>
             Task.FromResult(new МеткаРасчетDto());
     }
 

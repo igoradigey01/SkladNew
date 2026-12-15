@@ -1,7 +1,7 @@
 using Dapper;
-using Microsoft.Data.SqlClient;
-using Microsoft.Extensions.Configuration;
+using Npgsql;
 using SkladApi.Dtos;
+using SkladDB.Data;
 
 namespace SkladApi.Repositories;
 
@@ -29,27 +29,26 @@ public class ПолученныйТоварRepository : IПолученныйТ�
     public async Task<IReadOnlyList<ПолученныйТоварDto>> GetByDealIdAsync(Guid dealId)
     {
         const string sql = """
-            SELECT i.[UETR] AS Id,
-                   (CASE WHEN MIN(i.[Type]) = 6 THEN N'ВП-' ELSE N'П-' END)
-                       + RIGHT(CONVERT(varchar(36), i.[UETR]), 6) AS Номер,
-                   MIN(i.[Date]) AS Дата,
-                   CAST(SUM(i.[Sum]) AS decimal(18, 2)) AS Сумма,
-                   s.[КодСделки] AS [СделкаId],
-                   MIN(i.[Id]) AS AuditId,
-                   CAST(MAX(CASE WHEN a.[Id] IS NULL THEN 0 ELSE 1 END)
-                        AS bit) AS Изменялась
-            FROM dbo.[Приход] AS i
-            INNER JOIN dbo.[СделкаПоставщика] AS s
-                ON s.[КодСделки] = i.[КодСделкиПоставщика]
-            LEFT JOIN dbo.[AuditLog] AS a
-                ON a.[EntityType] = N'SupplierInvoice'
-               AND a.[EntityId] = i.[Id]
-            WHERE s.[КодСделки] = @dealId
-            GROUP BY i.[UETR], s.[КодСделки]
-            ORDER BY MIN(i.[Date]), i.[UETR]
+            SELECT i."UETR" AS "Id",
+                   (CASE WHEN MIN(i."Type") = 6 THEN 'ВП-' ELSE 'П-' END)
+                       || UPPER(RIGHT(i."UETR"::text, 6)) AS "Номер",
+                   MIN(i."Date") AS "Дата",
+                   SUM(i."Sum")::numeric(18, 2) AS "Сумма",
+                   s."КодСделки" AS "СделкаId",
+                   MIN(i."Id") AS "AuditId",
+                   (MAX(CASE WHEN a."Id" IS NULL THEN 0 ELSE 1 END) = 1) AS "Изменялась"
+            FROM "Приход" AS i
+            INNER JOIN "СделкаПоставщика" AS s
+                ON s."КодСделки" = i."КодСделкиПоставщика"
+            LEFT JOIN "AuditLog" AS a
+                ON a."EntityType" = 'SupplierInvoice'
+               AND a."EntityId" = i."Id"
+            WHERE s."КодСделки" = @dealId
+            GROUP BY i."UETR", s."КодСделки"
+            ORDER BY MIN(i."Date"), i."UETR"
             """;
 
-        await using var connection = new SqlConnection(_connectionString);
+        await using var connection = PostgresConnections.CreateConnection(_connectionString);
         var products = await connection.QueryAsync<ПолученныйТоварDto>(
             sql, new { dealId });
 
@@ -62,13 +61,14 @@ public class ПолученныйТоварRepository : IПолученныйТ�
         CancellationToken cancellationToken = default)
     {
         const string sql = """
-            SELECT TOP 1 1
-            FROM dbo.[Приход] AS i
-            WHERE i.[UETR] = @receiptId
-              AND i.[КодСделкиПоставщика] = @dealId
+            SELECT 1
+            FROM "Приход" AS i
+            WHERE i."UETR" = @receiptId
+              AND i."КодСделкиПоставщика" = @dealId
+            LIMIT 1
             """;
 
-        await using var connection = new SqlConnection(_connectionString);
+        await using var connection = PostgresConnections.CreateConnection(_connectionString);
         var found = await connection.QueryFirstOrDefaultAsync<int?>(
             new CommandDefinition(
                 sql, new { dealId, receiptId }, cancellationToken: cancellationToken));
@@ -81,21 +81,21 @@ public class ПолученныйТоварRepository : IПолученныйТ�
         CancellationToken cancellationToken = default)
     {
         const string sql = """
-            SELECT i.[Id] AS Id,
-                   i.[НоменклатураId] AS НоменклатураId,
-                   n.[Название] AS Номенклатура,
-                   ISNULL(e.[Сокращение], N'') AS Единица,
-                   i.[Quantity] AS Количество,
-                   i.[Price] AS Цена,
-                   i.[Sum] AS Сумма
-            FROM dbo.[Приход] AS i
-            INNER JOIN dbo.[Номенклатура] AS n ON n.[Id] = i.[НоменклатураId]
-            LEFT JOIN dbo.[ЕдИзмерения] AS e ON e.[Id] = n.[БазоваяЕдИзмId]
-            WHERE i.[UETR] = @receiptId
-            ORDER BY i.[Id]
+            SELECT i."Id" AS "Id",
+                   i."НоменклатураId" AS "НоменклатураId",
+                   n."Название" AS "Номенклатура",
+                   COALESCE(e."Сокращение", '') AS "Единица",
+                   i."Quantity" AS "Количество",
+                   i."Price" AS "Цена",
+                   i."Sum" AS "Сумма"
+            FROM "Приход" AS i
+            INNER JOIN "Номенклатура" AS n ON n."Id" = i."НоменклатураId"
+            LEFT JOIN "ЕдИзмерения" AS e ON e."Id" = n."БазоваяЕдИзмId"
+            WHERE i."UETR" = @receiptId
+            ORDER BY i."Id"
             """;
 
-        await using var connection = new SqlConnection(_connectionString);
+        await using var connection = PostgresConnections.CreateConnection(_connectionString);
         var rows = await connection.QueryAsync<СтрокаПриходаDto>(
             new CommandDefinition(
                 sql, new { receiptId }, cancellationToken: cancellationToken));
@@ -111,7 +111,7 @@ public class ПолученныйТоварRepository : IПолученныйТ�
         bool возврат,
         CancellationToken cancellationToken = default)
     {
-        var дата = date ?? DateTime.Now;
+        var дата = PostgresTime.AsUtc(date ?? DateTime.Now);
         var uetr = Guid.NewGuid();
         var префикс = возврат ? "ВП-" : "П-";
         var номер = префикс + uetr.ToString("N")[^6..].ToUpperInvariant();
@@ -119,7 +119,7 @@ public class ПолученныйТоварRepository : IПолученныйТ�
         var тип = возврат ? 6 : 1;
         var комментарий = string.IsNullOrWhiteSpace(comment) ? null : comment.Trim();
 
-        await using var connection = new SqlConnection(_connectionString);
+        await using var connection = PostgresConnections.CreateConnection(_connectionString);
         await connection.OpenAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
 
@@ -127,7 +127,7 @@ public class ПолученныйТоварRepository : IПолученныйТ�
         {
             var поставщикId = await connection.QueryFirstOrDefaultAsync<int?>(
                 new CommandDefinition(
-                    "SELECT [ПоставщикId] FROM dbo.[СделкаПоставщика] WHERE [КодСделки] = @dealId",
+                    "SELECT \"ПоставщикId\" FROM \"СделкаПоставщика\" WHERE \"КодСделки\" = @dealId",
                     new { dealId },
                     transaction,
                     cancellationToken: cancellationToken));
@@ -140,7 +140,7 @@ public class ПолученныйТоварRepository : IПолученныйТ�
 
             var warehouseId = await connection.QueryFirstOrDefaultAsync<int?>(
                 new CommandDefinition(
-                    "SELECT TOP 1 [Id] FROM dbo.[Склад] ORDER BY [Id]",
+                    "SELECT \"Id\" FROM \"Склад\" ORDER BY \"Id\" LIMIT 1",
                     transaction: transaction,
                     cancellationToken: cancellationToken));
 
@@ -157,7 +157,7 @@ public class ПолученныйТоварRepository : IПолученныйТ�
 
             var existing = (await connection.QueryAsync<int>(
                 new CommandDefinition(
-                    "SELECT [Id] FROM dbo.[Номенклатура] WHERE [Id] IN @ids",
+                    "SELECT \"Id\" FROM \"Номенклатура\" WHERE \"Id\" = ANY(@ids)",
                     new { ids },
                     transaction,
                     cancellationToken: cancellationToken))).ToHashSet();
@@ -193,9 +193,9 @@ public class ПолученныйТоварRepository : IПолученныйТ�
             await connection.ExecuteAsync(
                 new CommandDefinition(
                     """
-                    INSERT INTO dbo.[Приход]
-                        ([UETR], [Date], [Type], [ПоставщикId], [КодСделкиПоставщика],
-                         [НоменклатураId], [СкладId], [Quantity], [Price], [Sum], [Comment])
+                    INSERT INTO "Приход"
+                        ("UETR", "Date", "Type", "ПоставщикId", "КодСделкиПоставщика",
+                         "НоменклатураId", "СкладId", "Quantity", "Price", "Sum", "Comment")
                     VALUES
                         (@uetr, @дата, @тип, @поставщикId, @dealId,
                          @НоменклатураId, @warehouseId, @Количество, @Цена, @Sum, @комментарий)
@@ -237,7 +237,16 @@ public class ПолученныйТоварRepository : IПолученныйТ�
         }
         catch
         {
-            await transaction.RollbackAsync(CancellationToken.None);
+            try
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+            }
+            catch (Exception rollbackException)
+                when (rollbackException is InvalidOperationException or NpgsqlException)
+            {
+                // Транзакция уже откачена базой (например, триггером).
+            }
+
             throw;
         }
     }

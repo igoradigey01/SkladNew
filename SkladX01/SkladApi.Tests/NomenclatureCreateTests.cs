@@ -1,6 +1,7 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging.Abstractions;
+using Pgvector;
 using Microsoft.Extensions.Options;
 using SkladApi.Controllers;
 using SkladApi.Dtos;
@@ -70,6 +71,26 @@ public class NomenclatureCreateTests
 
         Assert.Single(normalized);
         Assert.Equal("16", normalized[0].Значение);
+    }
+
+    [Fact]
+    public async Task Create_allows_missing_base_unit()
+    {
+        // Базовая единица необязательна: «— не выбран —» в UI уходит как null.
+        var repository = new StubRepository(Характеристики());
+        var controller = CreateController(repository);
+
+        var result = await controller.Create(new СоздатьНоменклатуруRequest
+        {
+            Код = "НМ-00204",
+            Название = "Клей без единицы",
+            ТипId = 1,
+            БазоваяЕдИзмId = null,
+        });
+
+        Assert.IsType<CreatedResult>(result);
+        Assert.NotNull(repository.LastRequest);
+        Assert.Null(repository.LastRequest!.БазоваяЕдИзмId);
     }
 
     [Fact]
@@ -200,10 +221,14 @@ public class NomenclatureCreateTests
         public Task<IReadOnlyList<НоменклатураВекторDto>> GetWithVectorAsync() =>
             Task.FromResult<IReadOnlyList<НоменклатураВекторDto>>([]);
 
+        public Task<IReadOnlyList<НоменклатураВекторDto>> SearchByVectorAsync(
+            Vector query, int limit) =>
+            Task.FromResult<IReadOnlyList<НоменклатураВекторDto>>([]);
+
         public Task<(int Total, int WithVector)> GetVectorStatsAsync() =>
             Task.FromResult((0, 0));
 
-        public Task UpdateVectorAsync(int id, byte[] vector) => Task.CompletedTask;
+        public Task UpdateVectorAsync(int id, Vector vector) => Task.CompletedTask;
 
         public Task<IReadOnlyList<НоменклатураQuickDto>> QuickSearchAsync(
             string query, int limit) =>

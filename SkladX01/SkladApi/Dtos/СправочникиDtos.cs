@@ -38,5 +38,10 @@ public class НоменклатураАдминDto
     public string? ЕдИзм { get; set; }
     public decimal? ЦенаЗакупочная { get; set; }
     public decimal? ЦенаПродажная { get; set; }
+    public bool ПоказыватьВМагазине { get; set; }
+    public bool Опубликован { get; set; }
+    public string? Slug { get; set; }
+    public bool ЕстьФото { get; set; }
+    public bool ЕстьКраткоеОписание { get; set; }
     public DateTime ДатаСоздания { get; set; }
 }

@@ -20,15 +20,13 @@ public class HRContext : IdentityDbContext<ApplicationUser>
     {
         base.OnModelCreating(builder);
 
-        builder.UseCollation("Cyrillic_General_CI_AS");
-
         builder.Entity<Сотрудник>(entity =>
         {
-            // Таблица уже создана скриптами db/sklad_v1_hr, EF её не создаёт.
+            // Таблица уже создана скриптами db/pg_sklad_v1_hr, EF её не создаёт.
             entity.ToTable("Сотрудник", table => table.ExcludeFromMigrations());
             entity.HasKey(e => e.Id);
             entity.Property(e => e.Id).ValueGeneratedOnAdd();
-            entity.Property(e => e.Guid).HasDefaultValueSql("NEWID()");
+            entity.Property(e => e.Guid).HasDefaultValueSql("gen_random_uuid()");
             entity.HasIndex(e => e.Guid).IsUnique();
             entity.Property(e => e.Имя).HasMaxLength(100).IsRequired();
             entity.Property(e => e.Адрес).HasMaxLength(100);
@@ -39,8 +37,8 @@ public class HRContext : IdentityDbContext<ApplicationUser>
         {
             entity.Property(e => e.Фио).HasMaxLength(200);
             entity.Property(e => e.ДатаСоздания)
-                .HasColumnType("datetime2")
-                .HasDefaultValueSql("SYSUTCDATETIME()");
+                .HasColumnType("timestamptz")
+                .HasDefaultValueSql("now()");
 
             // Учётка без сотрудника невозможна; один сотрудник — одна учётка.
             entity.HasOne(e => e.Сотрудник)

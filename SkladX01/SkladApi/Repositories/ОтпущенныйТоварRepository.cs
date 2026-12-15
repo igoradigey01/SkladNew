@@ -1,7 +1,7 @@
 using Dapper;
-using Microsoft.Data.SqlClient;
-using Microsoft.Extensions.Configuration;
+using Npgsql;
 using SkladApi.Dtos;
+using SkladDB.Data;
 
 namespace SkladApi.Repositories;
 
@@ -29,28 +29,28 @@ public class ОтпущенныйТоварRepository : IОтпущенныйТ�
     public async Task<IReadOnlyList<ОтпущенныйТоварDto>> GetByDealIdAsync(Guid dealId)
     {
         const string sql = """
-            SELECT n.[Id] AS Id,
-                   n.[Номер] AS Номер,
-                   n.[Дата] AS Дата,
-                   CAST(SUM(r.[Sum]) AS decimal(18, 2)) AS Сумма,
-                   s.[КодСделки] AS [СделкаId],
-                   CAST(CASE WHEN EXISTS
+            SELECT n."Id" AS "Id",
+                   n."Номер" AS "Номер",
+                   n."Дата" AS "Дата",
+                   SUM(r."Sum")::numeric(18, 2) AS "Сумма",
+                   s."КодСделки" AS "СделкаId",
+                   EXISTS
                    (
-                       SELECT 1 FROM dbo.[AuditLog] AS a
-                       WHERE a.[EntityType] = N'Invoice'
-                         AND a.[EntityId] = n.[Id]
-                   ) THEN 1 ELSE 0 END AS bit) AS Изменялась
-            FROM dbo.[НакладнаяРасход] AS n
-            INNER JOIN dbo.[Расход] AS r
-                ON r.[НакладнаяId] = n.[Id]
-            INNER JOIN dbo.[Сделка] AS s
-                ON s.[КодСделки] = n.[КодСделки]
-            WHERE s.[КодСделки] = @dealId
-            GROUP BY n.[Id], n.[Номер], n.[Дата], s.[КодСделки]
-            ORDER BY n.[Дата], n.[Id]
+                       SELECT 1 FROM "AuditLog" AS a
+                       WHERE a."EntityType" = 'Invoice'
+                         AND a."EntityId" = n."Id"
+                   ) AS "Изменялась"
+            FROM "НакладнаяРасход" AS n
+            INNER JOIN "Расход" AS r
+                ON r."НакладнаяId" = n."Id"
+            INNER JOIN "Сделка" AS s
+                ON s."КодСделки" = n."КодСделки"
+            WHERE s."КодСделки" = @dealId
+            GROUP BY n."Id", n."Номер", n."Дата", s."КодСделки"
+            ORDER BY n."Дата", n."Id"
             """;
 
-        await using var connection = new SqlConnection(_connectionString);
+        await using var connection = PostgresConnections.CreateConnection(_connectionString);
         var products = await connection.QueryAsync<ОтпущенныйТоварDto>(sql, new { dealId });
 
         return products.ToList();
@@ -62,13 +62,14 @@ public class ОтпущенныйТоварRepository : IОтпущенныйТ�
         CancellationToken cancellationToken = default)
     {
         const string sql = """
-            SELECT TOP 1 1
-            FROM dbo.[НакладнаяРасход] AS n
-            WHERE n.[Id] = @invoiceId
-              AND n.[КодСделки] = @dealId
+            SELECT 1
+            FROM "НакладнаяРасход" AS n
+            WHERE n."Id" = @invoiceId
+              AND n."КодСделки" = @dealId
+            LIMIT 1
             """;
 
-        await using var connection = new SqlConnection(_connectionString);
+        await using var connection = PostgresConnections.CreateConnection(_connectionString);
         var found = await connection.QueryFirstOrDefaultAsync<int?>(
             new CommandDefinition(
                 sql, new { dealId, invoiceId }, cancellationToken: cancellationToken));
@@ -81,19 +82,21 @@ public class ОтпущенныйТоварRepository : IОтпущенныйТ�
         CancellationToken cancellationToken = default)
     {
         const string sql = """
-            SELECT r.[Id] AS Id,
-                   r.[НоменклатураId] AS НоменклатураId,
-                   n.[Название] AS Номенклатура,
-                   r.[Quantity] AS Количество,
-                   r.[Price] AS Цена,
-                   r.[Sum] AS Сумма
-            FROM dbo.[Расход] AS r
-            INNER JOIN dbo.[Номенклатура] AS n ON n.[Id] = r.[НоменклатураId]
-            WHERE r.[НакладнаяId] = @invoiceId
-            ORDER BY r.[Id]
+            SELECT r."Id" AS "Id",
+                   r."НоменклатураId" AS "НоменклатураId",
+                   n."Название" AS "Номенклатура",
+                   COALESCE(e."Сокращение", '') AS "Единица",
+                   r."Quantity" AS "Количество",
+                   r."Price" AS "Цена",
+                   r."Sum" AS "Сумма"
+            FROM "Расход" AS r
+            INNER JOIN "Номенклатура" AS n ON n."Id" = r."НоменклатураId"
+            LEFT JOIN "ЕдИзмерения" AS e ON e."Id" = n."БазоваяЕдИзмId"
+            WHERE r."НакладнаяId" = @invoiceId
+            ORDER BY r."Id"
             """;
 
-        await using var connection = new SqlConnection(_connectionString);
+        await using var connection = PostgresConnections.CreateConnection(_connectionString);
         var rows = await connection.QueryAsync<СтрокаНакладнойDto>(
             new CommandDefinition(
                 sql, new { invoiceId }, cancellationToken: cancellationToken));
@@ -109,14 +112,14 @@ public class ОтпущенныйТоварRepository : IОтпущенныйТ�
         bool возврат,
         CancellationToken cancellationToken = default)
     {
-        var дата = date ?? DateTime.Now;
+        var дата = PostgresTime.AsUtc(date ?? DateTime.Now);
         var uetr = Guid.NewGuid();
         var префикс = возврат ? "В-" : "О-";
         var номер = префикс + uetr.ToString("N")[^6..].ToUpperInvariant();
         var тип = возврат ? 6 : 1;
         var комментарий = string.IsNullOrWhiteSpace(comment) ? null : comment.Trim();
 
-        await using var connection = new SqlConnection(_connectionString);
+        await using var connection = PostgresConnections.CreateConnection(_connectionString);
         await connection.OpenAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
 
@@ -124,7 +127,7 @@ public class ОтпущенныйТоварRepository : IОтпущенныйТ�
         {
             var clientId = await connection.QueryFirstOrDefaultAsync<int?>(
                 new CommandDefinition(
-                    "SELECT [КлиентId] FROM dbo.[Сделка] WHERE [КодСделки] = @dealId",
+                    "SELECT \"КлиентId\" FROM \"Сделка\" WHERE \"КодСделки\" = @dealId",
                     new { dealId },
                     transaction,
                     cancellationToken: cancellationToken));
@@ -137,7 +140,7 @@ public class ОтпущенныйТоварRepository : IОтпущенныйТ�
 
             var warehouseId = await connection.QueryFirstOrDefaultAsync<int?>(
                 new CommandDefinition(
-                    "SELECT TOP 1 [Id] FROM dbo.[Склад] ORDER BY [Id]",
+                    "SELECT \"Id\" FROM \"Склад\" ORDER BY \"Id\" LIMIT 1",
                     transaction: transaction,
                     cancellationToken: cancellationToken));
 
@@ -154,7 +157,7 @@ public class ОтпущенныйТоварRepository : IОтпущенныйТ�
 
             var existing = (await connection.QueryAsync<int>(
                 new CommandDefinition(
-                    "SELECT [Id] FROM dbo.[Номенклатура] WHERE [Id] IN @ids",
+                    "SELECT \"Id\" FROM \"Номенклатура\" WHERE \"Id\" = ANY(@ids)",
                     new { ids },
                     transaction,
                     cancellationToken: cancellationToken))).ToHashSet();
@@ -171,18 +174,13 @@ public class ОтпущенныйТоварRepository : IОтпущенныйТ�
                     НоменклатураId: missing);
             }
 
-            // OUTPUT без INTO нельзя: на шапке висит триггер проверки клиента.
             var invoiceId = await connection.QuerySingleAsync<int>(
                 new CommandDefinition(
                     """
-                    DECLARE @Ids TABLE ([Id] int);
-
-                    INSERT INTO dbo.[НакладнаяРасход]
-                        ([UETR], [Номер], [Дата], [КлиентId], [КодСделки], [Комментарий])
-                    OUTPUT INSERTED.[Id] INTO @Ids
-                    VALUES (@uetr, @номер, @дата, @clientId, @dealId, @комментарий);
-
-                    SELECT [Id] FROM @Ids;
+                    INSERT INTO "НакладнаяРасход"
+                        ("UETR", "Номер", "Дата", "КлиентId", "КодСделки", "Комментарий")
+                    VALUES (@uetr, @номер, @дата, @clientId, @dealId, @комментарий)
+                    RETURNING "Id"
                     """,
                     new { uetr, номер, дата, clientId, dealId, комментарий },
                     transaction,
@@ -204,9 +202,9 @@ public class ОтпущенныйТоварRepository : IОтпущенныйТ�
             await connection.ExecuteAsync(
                 new CommandDefinition(
                     """
-                    INSERT INTO dbo.[Расход]
-                        ([UETR], [Date], [Type], [КлиентId], [НакладнаяId],
-                         [НоменклатураId], [СкладId], [Quantity], [Price], [Sum])
+                    INSERT INTO "Расход"
+                        ("UETR", "Date", "Type", "КлиентId", "НакладнаяId",
+                         "НоменклатураId", "СкладId", "Quantity", "Price", "Sum")
                     VALUES
                         (@uetr, @дата, @тип, @clientId, @invoiceId,
                          @НоменклатураId, @warehouseId, @Количество, @Цена, @Sum)
@@ -246,7 +244,16 @@ public class ОтпущенныйТоварRepository : IОтпущенныйТ�
         }
         catch
         {
-            await transaction.RollbackAsync(CancellationToken.None);
+            try
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+            }
+            catch (Exception rollbackException)
+                when (rollbackException is InvalidOperationException or NpgsqlException)
+            {
+                // Транзакция уже откачена базой (например, триггером).
+            }
+
             throw;
         }
     }

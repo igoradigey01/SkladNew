@@ -1,7 +1,8 @@
-using Microsoft.AspNetCore.Mvc;
-using Microsoft.Data.SqlClient;
+﻿using Microsoft.AspNetCore.Mvc;
+using Npgsql;
 using SkladApi.Dtos;
 using SkladApi.Repositories;
+using SkladApi.Services;
 
 namespace SkladApi.Controllers;
 
@@ -107,9 +108,12 @@ public class СправочникиController : ControllerBase
 
             return NoContent();
         }
-        catch (SqlException exception) when (exception.Number == 547)
+        catch (PostgresException exception) when (PostgresErrors.IsConstraintViolation(exception))
         {
-            return Conflict(new { error = "Группа используется номенклатурой — удаление запрещено." });
+            return Conflict(new
+            {
+                error = "Группа используется номенклатурой или категорией сайта — удаление запрещено.",
+            });
         }
     }
 

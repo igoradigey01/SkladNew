@@ -1,7 +1,8 @@
-using System.Text.Encodings.Web;
+﻿using System.Text.Encodings.Web;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging.Abstractions;
+using Pgvector;
 using SkladApi.Controllers;
 using SkladApi.Dtos;
 using SkladApi.Repositories;
@@ -120,7 +121,7 @@ public class NomenclatureEmbeddingSyncTests
 
         var updated = Assert.Single(repository.Updated);
         Assert.Equal(42, updated.Id);
-        Assert.Equal(768 * sizeof(float), updated.Vector.Length);
+        Assert.Equal(768, updated.Vector.ToArray().Length);
     }
 
     [Fact]
@@ -179,10 +180,32 @@ public class NomenclatureEmbeddingSyncTests
         public IReadOnlyList<НоменклатураВекторDto> WithVector { get; init; } = [];
         public IReadOnlyList<НоменклатураQuickDto> QuickRows { get; init; } = [];
         public int CreatedId { get; init; } = 1;
-        public List<(int Id, byte[] Vector)> Updated { get; } = [];
+        public List<(int Id, Vector Vector)> Updated { get; } = [];
 
         public Task<IReadOnlyList<НоменклатураВекторDto>> GetWithVectorAsync() =>
             Task.FromResult(WithVector);
+
+        public Task<IReadOnlyList<НоменклатураВекторDto>> SearchByVectorAsync(
+            Vector query, int limit)
+        {
+            var q = query.ToArray();
+            var rows = WithVector
+                .Select(row => new НоменклатураВекторDto
+                {
+                    Id = row.Id,
+                    Название = row.Название,
+                    ЦенаПродажная = row.ЦенаПродажная,
+                    Вектор = row.Вектор,
+                    Cosine = row.Вектор is null
+                        ? 0
+                        : VectorMath.Cosine(q, VectorMath.ToFloats(row.Вектор)),
+                })
+                .OrderByDescending(row => row.Cosine)
+                .Take(limit)
+                .ToList();
+
+            return Task.FromResult<IReadOnlyList<НоменклатураВекторDto>>(rows);
+        }
 
         public Task<(int Total, int WithVector)> GetVectorStatsAsync() =>
             Task.FromResult((0, 0));
@@ -196,7 +219,7 @@ public class NomenclatureEmbeddingSyncTests
         public Task<int> CreateAsync(СоздатьНоменклатуруRequest request) =>
             Task.FromResult(CreatedId);
 
-        public Task UpdateVectorAsync(int id, byte[] vector)
+        public Task UpdateVectorAsync(int id, Vector vector)
         {
             Updated.Add((id, vector));
 

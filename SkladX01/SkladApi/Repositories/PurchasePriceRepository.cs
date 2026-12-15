@@ -1,11 +1,12 @@
 using Dapper;
-using Microsoft.Data.SqlClient;
+using Npgsql;
 using SkladApi.Dtos;
+using SkladDB.Data;
 
 namespace SkladApi.Repositories;
 
 /// <summary>
-/// Последняя цена закупки из dbo.Приход. Возвраты (Type = 6) и нулевые
+/// Последняя цена закупки из "Приход". Возвраты (Type = 6) и нулевые
 /// количества/цены не учитываются: цена должна быть реальной закупкой.
 /// </summary>
 public sealed class PurchasePriceRepository : IPurchasePriceRepository
@@ -25,42 +26,42 @@ public sealed class PurchasePriceRepository : IPurchasePriceRepository
         CancellationToken cancellationToken = default)
     {
         const string sql = """
-            SELECT n.[ЦенаЗакупочная] AS CardPrice,
-                   p.[Price]          AS Price,
-                   p.[Date]           AS Date,
-                   p.[ReceiptNumber]  AS ReceiptNumber,
-                   p.[SupplierId]     AS SupplierId,
-                   s.[Название]       AS SupplierName
-            FROM dbo.[Номенклатура] AS n
-            OUTER APPLY
+            SELECT n."ЦенаЗакупочная" AS "CardPrice",
+                   p."Price"          AS "Price",
+                   p."Date"           AS "Date",
+                   p."ReceiptNumber"  AS "ReceiptNumber",
+                   p."SupplierId"     AS "SupplierId",
+                   s."Название"       AS "SupplierName"
+            FROM "Номенклатура" AS n
+            LEFT JOIN LATERAL
             (
-                SELECT TOP (1)
-                       i.[Price] AS Price,
-                       i.[Date]  AS Date,
-                       N'П-' + RIGHT(CONVERT(varchar(36), i.[UETR]), 6) AS ReceiptNumber,
-                       i.[ПоставщикId] AS SupplierId
-                FROM dbo.[Приход] AS i
-                WHERE i.[НоменклатураId] = n.[Id]
-                  AND i.[Type] = 1
-                  AND i.[Quantity] > 0
-                  AND i.[Price] > 0
+                SELECT i."Price" AS "Price",
+                       i."Date"  AS "Date",
+                       'П-' || UPPER(RIGHT(i."UETR"::text, 6)) AS "ReceiptNumber",
+                       i."ПоставщикId" AS "SupplierId"
+                FROM "Приход" AS i
+                WHERE i."НоменклатураId" = n."Id"
+                  AND i."Type" = 1
+                  AND i."Quantity" > 0
+                  AND i."Price" > 0
                 ORDER BY CASE
-                             WHEN @supplierId IS NOT NULL
-                                  AND i.[ПоставщикId] = @supplierId THEN 0
+                             WHEN @supplierId > 0
+                                  AND i."ПоставщикId" = @supplierId THEN 0
                              ELSE 1
                          END,
-                         i.[Date] DESC,
-                         i.[Id] DESC
-            ) AS p
-            LEFT JOIN dbo.[Поставщик] AS s ON s.[Id] = p.[SupplierId]
-            WHERE n.[Id] = @nomenclatureId
+                         i."Date" DESC,
+                         i."Id" DESC
+                LIMIT 1
+            ) AS p ON true
+            LEFT JOIN "Поставщик" AS s ON s."Id" = p."SupplierId"
+            WHERE n."Id" = @nomenclatureId
             """;
 
-        await using var connection = new SqlConnection(_connectionString);
+        await using var connection = PostgresConnections.CreateConnection(_connectionString);
         var row = await connection.QueryFirstOrDefaultAsync<PriceRow>(
             new CommandDefinition(
                 sql,
-                new { nomenclatureId, supplierId },
+                new { nomenclatureId, supplierId = supplierId ?? 0 },
                 cancellationToken: cancellationToken));
 
         if (row is null)

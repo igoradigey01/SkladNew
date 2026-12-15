@@ -1,11 +1,12 @@
-using Microsoft.AspNetCore.Mvc;
-using Microsoft.Data.SqlClient;
+﻿using Microsoft.AspNetCore.Mvc;
+using Npgsql;
 using Microsoft.EntityFrameworkCore;
 using SkladApi.Dtos;
 using SkladApi.Repositories;
 using SkladApi.Services;
 using SkladDB.Data;
 using SkladDB.Models;
+using System.Text.RegularExpressions;
 
 namespace SkladApi.Controllers;
 
@@ -95,6 +96,71 @@ public class ПоставщикController : ControllerBase
         return Ok(deals);
     }
 
+    /// <summary>Создаёт новую сделку поставщика (поставку).</summary>
+    [HttpPost("{id:int}/deals")]
+    public async Task<ActionResult<СделкаПоставщикаDto>> CreateDeal(
+        int id,
+        [FromBody] CreateDealRequest? request)
+    {
+        var supplier = await _поставщикRepository.GetByIdAsync(id);
+        if (supplier is null)
+        {
+            return NotFound(new { error = "supplier not found", supplierId = id });
+        }
+
+        var number = string.IsNullOrWhiteSpace(request?.Номер)
+            ? null
+            : request.Номер.Trim();
+
+        if (number is not null)
+        {
+            if (number.Length > 20)
+            {
+                return BadRequest(new
+                {
+                    error = "Номер сделки длиннее 20 символов.",
+                });
+            }
+
+            // R-000000/P-000000 выдают последовательности БД: ручной ввод сломал бы нумерацию.
+            if (Regex.IsMatch(number, @"^(R|P)-\d{6}$", RegexOptions.IgnoreCase))
+            {
+                return BadRequest(new
+                {
+                    error = "Номер вида R-000000 или P-000000 выдаётся автоматически. " +
+                            "Оставьте поле пустым или укажите другой номер.",
+                });
+            }
+        }
+
+        var comment = string.IsNullOrWhiteSpace(request?.Комментарий)
+            ? null
+            : request.Комментарий.Trim();
+
+        if (comment?.Length > 500)
+        {
+            return BadRequest(new
+            {
+                error = "Комментарий длиннее 500 символов.",
+            });
+        }
+
+        try
+        {
+            var deal = await _сделкаПоставщикаRepository.CreateAsync(
+                id, request?.Дата, comment, number);
+
+            return Created($"/api/suppliers/{id}/deals/{deal.Id}", deal);
+        }
+        catch (PostgresException exception) when (PostgresErrors.IsUniqueViolation(exception))
+        {
+            return Conflict(new
+            {
+                error = "Сделка с таким номером уже существует.",
+            });
+        }
+    }
+
     [HttpGet("deals/{dealId:guid}/products")]
     public async Task<ActionResult<IReadOnlyList<ПолученныйТоварDto>>> GetDealProducts(Guid dealId)
     {
@@ -150,7 +216,7 @@ public class ПоставщикController : ControllerBase
                 dto.Возврат,
                 cancellationToken);
         }
-        catch (SqlException exception) when (exception.Number == 547)
+        catch (PostgresException exception) when (PostgresErrors.IsConstraintViolation(exception))
         {
             return Conflict(new
             {
@@ -158,15 +224,15 @@ public class ПоставщикController : ControllerBase
                 detail = exception.Message,
             });
         }
-        catch (SqlException exception) when (exception.Number >= 50000)
+        catch (PostgresException exception) when (PostgresErrors.IsTriggerRejection(exception))
         {
             return BadRequest(new { error = exception.Message });
         }
-        catch (SqlException exception)
+        catch (PostgresException exception)
         {
             return StatusCode(
                 StatusCodes.Status503ServiceUnavailable,
-                new { error = "База данных недоступна: проверьте SQL Server.", detail = exception.Message });
+                new { error = "База данных недоступна: проверьте PostgreSQL.", detail = exception.Message });
         }
 
         return result.Статус switch
@@ -230,7 +296,7 @@ public class ПоставщикController : ControllerBase
             result = await _отданныеДеньгиRepository.CreateAsync(
                 dealId, dto, cancellationToken);
         }
-        catch (SqlException exception) when (exception.Number == 547)
+        catch (PostgresException exception) when (PostgresErrors.IsConstraintViolation(exception))
         {
             return Conflict(new
             {
@@ -238,15 +304,15 @@ public class ПоставщикController : ControllerBase
                 detail = exception.Message,
             });
         }
-        catch (SqlException exception) when (exception.Number >= 50000)
+        catch (PostgresException exception) when (PostgresErrors.IsTriggerRejection(exception))
         {
             return BadRequest(new { error = exception.Message });
         }
-        catch (SqlException exception)
+        catch (PostgresException exception)
         {
             return StatusCode(
                 StatusCodes.Status503ServiceUnavailable,
-                new { error = "База данных недоступна: проверьте SQL Server.", detail = exception.Message });
+                new { error = "База данных недоступна: проверьте PostgreSQL.", detail = exception.Message });
         }
 
         return result.Статус switch

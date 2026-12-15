@@ -1,55 +1,53 @@
-using ShopApi.Dtos;
 using ShopApi.Services;
 using Xunit;
 
 namespace ShopApi.Tests;
 
-public class ShopPhotoTests
+public class MediaOptionsTests
 {
     [Fact]
-    public void DetectContentType_detects_known_formats()
+    public void GetPublicUrl_builds_relative_url()
     {
-        Assert.Equal("image/jpeg", ShopImage.DetectContentType([0xFF, 0xD8, 0xFF, 0x00]));
-        Assert.Equal("image/png", ShopImage.DetectContentType([0x89, 0x50, 0x4E, 0x47]));
-        Assert.Equal("image/gif", ShopImage.DetectContentType([0x47, 0x49, 0x46, 0x38]));
-        Assert.Equal("image/bmp", ShopImage.DetectContentType([0x42, 0x4D, 0x00]));
+        var options = new MediaOptions();
+
+        var url = options.GetPublicUrl("products/154/photo.jpg");
+
+        Assert.Equal("/media/products/154/photo.jpg", url);
+    }
+
+    [Fact]
+    public void GetPublicUrl_uses_configured_base()
+    {
+        var options = new MediaOptions { PublicBaseUrl = "https://shop.example.com/" };
+
+        var url = options.GetPublicUrl("warehouse/154/photo.webp");
+
         Assert.Equal(
-            "image/webp",
-            ShopImage.DetectContentType(
-                [0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]));
-        Assert.Equal("application/octet-stream", ShopImage.DetectContentType([0x00, 0x01, 0x02]));
+            "https://shop.example.com/media/warehouse/154/photo.webp",
+            url);
     }
 
     [Fact]
-    public void Build_returns_webshop_photos_ordered_by_position()
+    public void ResolvePhysicalPath_combines_relative_storage_path()
     {
-        var photos = ShopPhotoLinks.Build(
-            7,
-            [
-                new ФотоВитриныМетаDto { Id = 2, Порядок = 5 },
-                new ФотоВитриныМетаDto { Id = 1, Порядок = 1 },
-            ],
-            hasPrimaryPhoto: true);
+        var options = new MediaOptions { StoragePath = "../media" };
+        var root = Path.Combine(Path.GetTempPath(), "shop-content-root");
 
-        Assert.Equal(new int?[] { 1, 2 }, photos.Select(photo => photo.Id));
-        Assert.Equal("/api/shop/photos/1", photos[0].Url);
+        var path = options.ResolvePhysicalPath(root);
+
+        Assert.Equal(
+            Path.GetFullPath(Path.Combine(root, "..", "media")),
+            path);
     }
 
     [Fact]
-    public void Build_falls_back_to_primary_photo()
+    public void ResolvePhysicalPath_keeps_absolute_storage_path()
     {
-        var photos = ShopPhotoLinks.Build(7, [], hasPrimaryPhoto: true);
+        var root = Path.Combine(Path.GetTempPath(), "shop-media-absolute");
+        var options = new MediaOptions { StoragePath = root };
 
-        var photo = Assert.Single(photos);
-        Assert.Null(photo.Id);
-        Assert.Equal("/api/shop/products/7/photo", photo.Url);
-    }
+        var path = options.ResolvePhysicalPath("/ignored");
 
-    [Fact]
-    public void Build_returns_empty_without_photos()
-    {
-        var photos = ShopPhotoLinks.Build(7, [], hasPrimaryPhoto: false);
-
-        Assert.Empty(photos);
+        Assert.Equal(Path.GetFullPath(root), path);
     }
 }

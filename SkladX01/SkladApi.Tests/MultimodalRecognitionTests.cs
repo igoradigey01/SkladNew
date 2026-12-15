@@ -482,10 +482,13 @@ public class MultimodalRecognitionTests
             NullLogger<MultimodalRecognitionService>.Instance);
     }
 
-    private static RecognitionController CreateController(IMultimodalRecognitionService service)
+    private static RecognitionController CreateController(
+        IMultimodalRecognitionService service,
+        IWhisperTranscriber? whisper = null)
     {
         return new RecognitionController(
             service,
+            whisper ?? new FakeTranscriber(string.Empty),
             NullLogger<RecognitionController>.Instance);
     }
 
@@ -583,9 +586,14 @@ public class MultimodalRecognitionTests
     {
         public int Calls { get; private set; }
 
-        public bool IsAvailable => true;
+        public bool IsConfigured => true;
 
-        public string ModelPath => "test";
+        public string Endpoint => "http://whisper.test";
+
+        public string Model => "test";
+
+        public Task<bool> IsAvailableAsync(CancellationToken cancellationToken) =>
+            Task.FromResult(true);
 
         public Task<string> TranscribeAsync(Stream audioStream, CancellationToken cancellationToken)
         {

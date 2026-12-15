@@ -1,5 +1,6 @@
-using Microsoft.Extensions.DependencyInjection;
+﻿using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Pgvector;
 
 namespace SkladApi.Services;
 
@@ -75,7 +76,7 @@ public sealed class EmbeddingBackfillService : BackgroundService
                 for (var index = 0; index < chunk.Length; index++)
                 {
                     await repository.UpdateVectorAsync(
-                        chunk[index].Id, VectorMath.ToBytes(vectors[index]));
+                        chunk[index].Id, new Vector(vectors[index]));
                 }
             }
 

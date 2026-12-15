@@ -1,7 +1,7 @@
 using Dapper;
-using Microsoft.Data.SqlClient;
-using Microsoft.Extensions.Configuration;
+using Npgsql;
 using SkladApi.Dtos;
+using SkladDB.Data;
 
 namespace SkladApi.Repositories;
 
@@ -29,28 +29,28 @@ public class ОтданныеДеньгиRepository : IОтданныеДень�
     public async Task<IReadOnlyList<ОтданныеДеньгиDto>> GetByDealIdAsync(Guid dealId)
     {
         const string sql = """
-            SELECT m.[Id] AS Id,
-                   m.[Date] AS Дата,
-                   m.[Sum] AS Сумма,
-                   s.[КодСделки] AS [СделкаId],
-                   m.[PaymentMethod] AS СпособОплаты,
-                   m.[OperationType] AS ОперацияТип,
-                   m.[НомерДокумента] AS НомерДокумента,
-                   m.[Comment] AS Комментарий,
-                   CAST(CASE WHEN EXISTS
+            SELECT m."Id" AS "Id",
+                   m."Date" AS "Дата",
+                   m."Sum" AS "Сумма",
+                   s."КодСделки" AS "СделкаId",
+                   m."PaymentMethod" AS "СпособОплаты",
+                   m."OperationType" AS "ОперацияТип",
+                   m."НомерДокумента" AS "НомерДокумента",
+                   m."Comment" AS "Комментарий",
+                   EXISTS
                    (
-                       SELECT 1 FROM dbo.[AuditLog] AS a
-                       WHERE a.[EntityType] = N'SupplierPayment'
-                         AND a.[EntityId] = m.[Id]
-                   ) THEN 1 ELSE 0 END AS bit) AS Изменялась
-            FROM dbo.[Деньги] AS m
-            INNER JOIN dbo.[СделкаПоставщика] AS s
-                ON s.[КодСделки] = m.[КодСделкиПоставщика]
-            WHERE s.[КодСделки] = @dealId
-            ORDER BY m.[Date], m.[Id]
+                       SELECT 1 FROM "AuditLog" AS a
+                       WHERE a."EntityType" = 'SupplierPayment'
+                         AND a."EntityId" = m."Id"
+                   ) AS "Изменялась"
+            FROM "Деньги" AS m
+            INNER JOIN "СделкаПоставщика" AS s
+                ON s."КодСделки" = m."КодСделкиПоставщика"
+            WHERE s."КодСделки" = @dealId
+            ORDER BY m."Date", m."Id"
             """;
 
-        await using var connection = new SqlConnection(_connectionString);
+        await using var connection = PostgresConnections.CreateConnection(_connectionString);
         var payments = await connection.QueryAsync<ОтданныеДеньгиDto>(
             sql, new { dealId });
 
@@ -63,22 +63,22 @@ public class ОтданныеДеньгиRepository : IОтданныеДень�
         CancellationToken cancellationToken = default)
     {
         const string sql = """
-            SELECT m.[Id] AS Id,
-                   m.[Date] AS Дата,
-                   m.[Sum] AS Сумма,
-                   s.[КодСделки] AS [СделкаId],
-                   m.[PaymentMethod] AS СпособОплаты,
-                   m.[OperationType] AS ОперацияТип,
-                   m.[НомерДокумента] AS НомерДокумента,
-                   m.[Comment] AS Комментарий
-            FROM dbo.[Деньги] AS m
-            INNER JOIN dbo.[СделкаПоставщика] AS s
-                ON s.[КодСделки] = m.[КодСделкиПоставщика]
-            WHERE s.[КодСделки] = @dealId
-              AND m.[Id] = @paymentId
+            SELECT m."Id" AS "Id",
+                   m."Date" AS "Дата",
+                   m."Sum" AS "Сумма",
+                   s."КодСделки" AS "СделкаId",
+                   m."PaymentMethod" AS "СпособОплаты",
+                   m."OperationType" AS "ОперацияТип",
+                   m."НомерДокумента" AS "НомерДокумента",
+                   m."Comment" AS "Комментарий"
+            FROM "Деньги" AS m
+            INNER JOIN "СделкаПоставщика" AS s
+                ON s."КодСделки" = m."КодСделкиПоставщика"
+            WHERE s."КодСделки" = @dealId
+              AND m."Id" = @paymentId
             """;
 
-        await using var connection = new SqlConnection(_connectionString);
+        await using var connection = PostgresConnections.CreateConnection(_connectionString);
         var payment = await connection.QueryFirstOrDefaultAsync<ОтданныеДеньгиDto>(
             new CommandDefinition(
                 sql, new { dealId, paymentId }, cancellationToken: cancellationToken));
@@ -91,7 +91,7 @@ public class ОтданныеДеньгиRepository : IОтданныеДень�
         СоздатьВыплатуDto dto,
         CancellationToken cancellationToken = default)
     {
-        var дата = dto.Дата ?? DateTime.Now;
+        var дата = PostgresTime.AsUtc(dto.Дата ?? DateTime.Now);
         var сумма = Math.Round(dto.Сумма, 2, MidpointRounding.AwayFromZero);
         var способ = dto.СпособОплаты ?? 1;
         // 2 — оплата выдана (выплата поставщику), 1 — оплата получена
@@ -104,7 +104,7 @@ public class ОтданныеДеньгиRepository : IОтданныеДень�
             ? null
             : dto.Комментарий.Trim();
 
-        await using var connection = new SqlConnection(_connectionString);
+        await using var connection = PostgresConnections.CreateConnection(_connectionString);
         await connection.OpenAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
 
@@ -112,7 +112,7 @@ public class ОтданныеДеньгиRepository : IОтданныеДень�
         {
             var поставщикId = await connection.QueryFirstOrDefaultAsync<int?>(
                 new CommandDefinition(
-                    "SELECT [ПоставщикId] FROM dbo.[СделкаПоставщика] WHERE [КодСделки] = @dealId",
+                    "SELECT \"ПоставщикId\" FROM \"СделкаПоставщика\" WHERE \"КодСделки\" = @dealId",
                     new { dealId },
                     transaction,
                     cancellationToken: cancellationToken));
@@ -125,21 +125,16 @@ public class ОтданныеДеньгиRepository : IОтданныеДень�
                     СозданиеВыплатыСтатус.СделкаНеНайдена);
             }
 
-            // OUTPUT без INTO нельзя: на таблице висит триггер проверки контрагента.
             var paymentId = await connection.QuerySingleAsync<int>(
                 new CommandDefinition(
                     """
-                    DECLARE @Ids TABLE ([Id] int);
-
-                    INSERT INTO dbo.[Деньги]
-                        ([UETR], [Date], [OperationType], [CounterpartyId],
-                         [CounterpartyType], [КодСделкиПоставщика], [Sum], [PaymentMethod],
-                         [НомерДокумента], [Comment])
-                    OUTPUT INSERTED.[Id] INTO @Ids
-                    VALUES (NEWID(), @дата, @операцияТип, @поставщикId, 2, @dealId, @сумма,
-                            @способ, @номер, @комментарий);
-
-                    SELECT [Id] FROM @Ids;
+                    INSERT INTO "Деньги"
+                        ("UETR", "Date", "OperationType", "CounterpartyId",
+                         "CounterpartyType", "КодСделкиПоставщика", "Sum", "PaymentMethod",
+                         "НомерДокумента", "Comment")
+                    VALUES (gen_random_uuid(), @дата, @операцияТип, @поставщикId, 2, @dealId,
+                            @сумма, @способ, @номер, @комментарий)
+                    RETURNING "Id"
                     """,
                     new { дата, поставщикId, dealId, сумма, способ, номер, комментарий, операцияТип },
                     transaction,
@@ -164,7 +159,16 @@ public class ОтданныеДеньгиRepository : IОтданныеДень�
         }
         catch
         {
-            await transaction.RollbackAsync(CancellationToken.None);
+            try
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+            }
+            catch (Exception rollbackException)
+                when (rollbackException is InvalidOperationException or NpgsqlException)
+            {
+                // Транзакция уже откачена базой (например, триггером).
+            }
+
             throw;
         }
     }

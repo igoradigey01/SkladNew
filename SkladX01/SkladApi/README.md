@@ -2,7 +2,7 @@
 
 ASP.NET Core Web API для приложения «Склад»: клиенты, поставщики, склад,
 документы, деньги, аудит, распознавание накладных и настройки LLM.
-Данные — в SQL Server `Sklad_v4.1.1` (+ кадровая `Sklad_v1_HR`).
+Данные — в PostgreSQL 17 + pgvector: `sklad_v4_1` (склад, порт DDL `Sklad_v4.1.1`) и `sklad_v1_hr` (кадры / Identity).
 
 ## Состав решения
 
@@ -12,24 +12,29 @@ ASP.NET Core Web API для приложения «Склад»: клиенты,
 |--------|------------|
 | `SkladApi` | Web API: `Program.cs`, DI, Identity, Swagger, контроллеры |
 | `SkladDB` | `SkladContext`, 11 EF-моделей `Sklad_v4.1.1`, `IAuditable`, `ICurrentUserService` |
-| `HRDB` | ASP.NET Identity, `ApplicationUser`, `Сотрудник`, `HRContext`, миграции |
+| `HRDB` | ASP.NET Identity, `ApplicationUser`, `Сотрудник`, `HRContext` (схема — `../db/pg_sklad_v1_hr`) |
 | `EmailService` | SMTP-отправка на MailKit, `EmailSettings`, `IEmailSender` |
 
 `HRDB` зависит только от EF Core и Identity; `SkladDB` от Identity не зависит —
 текущего пользователя для аудита отдаёт `ICurrentUserService`, реализация
 которого живёт в `SkladApi`.
 
-Пакеты: `Microsoft.EntityFrameworkCore.SqlServer` 10.0.15,
-`Microsoft.AspNetCore.Identity.EntityFrameworkCore` 10.0.15 (в `HRDB`),
+Пакеты: `Npgsql.EntityFrameworkCore.PostgreSQL` 10.0.4,
+`Pgvector.EntityFrameworkCore` 0.3.0 + `Pgvector` 0.3.2 (в `SkladDB`/`SkladApi`),
+`Microsoft.EntityFrameworkCore` 10.0.16,
+`Microsoft.AspNetCore.Identity.EntityFrameworkCore` 10.0.16 (в `HRDB`),
 `Dapper` 2.1.100 (в `SkladDB`), `MailKit` 4.18.2 (в `EmailService`),
 `Swashbuckle.AspNetCore` 11.0.1, `Microsoft.Extensions.Http.Resilience` 10.11.1
-(Polly v8). Версия `dotnet-ef` 10.0.15 закреплена в
+(Polly v8). Версия `dotnet-ef` 10.0.16 закреплена в
 `SkladX01/.config/dotnet-tools.json`.
 
 ## Запуск
 
-Нужен .NET SDK 10 (`net10.0`). Строки подключения **не коммитятся**: `appsettings.json`
-в `.gitignore`, реальные значения — в User Secrets.
+Нужен .NET SDK 10 (`net10.0`) и PostgreSQL 17 с расширением `pgvector`
+(локальный стенд — `/mnt/developer/postgres-dev/`, контейнер `x01-postgres-dev`,
+порты 5432). Строки подключения **не коммитятся**: `appsettings.json`
+в `.gitignore`, реальные значения — в User Secrets; `appsettings.Development.json`
+содержит локальные строки на `127.0.0.1:5432` (роль `app_client1`).
 
 ```bash
 cd SkladNew/SkladX01/SkladApi
@@ -37,9 +42,9 @@ cd SkladNew/SkladX01/SkladApi
 # один раз: строки подключения в User Secrets
 dotnet user-secrets init
 dotnet user-secrets set "ConnectionStrings:SkladDb" \
-  "Server=127.0.0.1,1433;Database=Sklad_v4.1.1;User Id=app_sklad01;Password=<пароль>;TrustServerCertificate=True;"
+  "Host=127.0.0.1;Port=5432;Database=sklad_v4_1;Username=app_client1;Password=<пароль>"
 dotnet user-secrets set "ConnectionStrings:HRDb" \
-  "Server=127.0.0.1,1433;Database=Sklad_v1_HR;User Id=app_sklad01;Password=<пароль>;TrustServerCertificate=True;"
+  "Host=127.0.0.1;Port=5432;Database=sklad_v1_hr;Username=app_client1;Password=<пароль>"
 
 # сборка и запуск
 cd ..
@@ -52,10 +57,9 @@ Swagger: <http://localhost:5240/swagger/index.html>.
 Если строк подключения нет, приложение падает с понятным сообщением, а не
 пытается подключиться к `localhost`.
 
-> Если SQL Server запущен на этой же машине (например, контейнер `mssql_dev`),
-> указывайте `Server=127.0.0.1,1433`. Адрес вида `192.168.43.14` — это Wi-Fi
-> интерфейс: при обрыве сети API теряет базу с ошибкой
-> «Network is unreachable 192.168.43.14:1433».
+> Для локального PostgreSQL указывайте `Host=127.0.0.1;Port=5432`. Схема БД
+> накатывается скриптами `../db/pg_sklad_v4_1` и `../db/pg_sklad_v1_hr`
+> (см. `../README.md` и `/mnt/developer/postgres-dev/README.md`).
 
 ## Сборка и тесты
 
@@ -92,7 +96,7 @@ python3 /mnt/developer/VS_Prodject/my_Sclad_v1/SkladNew/scripts/bench-voice.py
 ## Офлайн-режим и локальная модель (Ollama)
 
 Приложение умеет работать без интернета и без узла Ollama на `ks34`:
-SQL Server и Whisper локальные, а распознавание накладных отключается одним флагом.
+PostgreSQL и X-01 Whisper локальные, а распознавание накладных отключается одним флагом.
 Векторный поиск номенклатуры живёт отдельно — на своём узле эмбеддингов.
 
 Конфигурация Ollama лежит в `appsettings.json` (секция `Ollama`) и читается
@@ -161,9 +165,12 @@ dotnet user-secrets set "Ollama:BaseUrl" "http://10.42.0.100:11434"
 ГОСТ 11371-78») всё равно получает варианты, а не пустой селект. Фоновый
 `EmbeddingBackfillService` при этом пропускает циклы.
 
-Модель `bge-m3` даёт вектор из 1024 чисел (`varbinary(4096)`). При смене модели
-или размерности старые векторы перестают попадать в выборку
-(`DATALENGTH <> Embedding:Dimensions × 4`) и пересобираются кнопкой
+Модель `bge-m3` даёт вектор из 1024 чисел (`vector(1024)` в PostgreSQL + pgvector).
+Поиск кандидатов идёт через `Pgvector.Vector` и нативный оператор `<=>` (cosine
+distance) по HNSW-индексу `IX_Номенклатура_Вектор_HNSW`; в C# векторы передаются
+как `Pgvector.Vector`, а покрытие считается по `vector_dims("Вектор")`. При смене
+модели или размерности старые векторы перестают попадать в выборку
+(`vector_dims <> Embedding:Dimensions`) и пересобираются кнопкой
 «Пересобрать векторы» в админке (`POST /api/nomenclature/embeddings/rebuild`)
 или фоном. Состояние узла и покрытие — `GET /api/nomenclature/embeddings/status`.
 
@@ -173,8 +180,8 @@ dotnet user-secrets set "Ollama:BaseUrl" "http://10.42.0.100:11434"
 |---|---|
 | `bge-m3` (dev) | `/mnt/developer/bge-m3/docker-compose.yml` — сеть `shop-network`, порт только на loopback, данные `/mnt/developer/ollama_bge_data` |
 | `bge-m3` (прод) | `/mnt/developer/bge-m3/docker-compose.release.yml` — сеть `saas-net`, 8 параллельных запросов, данные `/mnt/data/ollama_bge_data` |
-| MS SQL (dev) | `/mnt/developer/mssql-dev/docker-compose.yml` — контейнер `mssql_dev`, том `/mnt/developer/mssql_data`, лимит памяти 4 ГБ |
-| MS SQL (прод) | `/mnt/developer/mssql-dev/docker-compose.release.yml` — `mssql-shared`, 36 ГБ, сеть `saas-net`, порт 1433 не публикуется |
+| PostgreSQL (dev) | `/mnt/developer/postgres-dev/docker-compose.yml` — контейнер `x01-postgres-dev` (PostgreSQL 17 + pgvector), базы `sklad_v4_1` / `sklad_v1_hr`, роль `app_client1` |
+| MS SQL (источник данных) | `/mnt/developer/mssql-dev/docker-compose.yml` — контейнер `mssql_dev`; используется только для переноса данных |
 
 Модель `bge-m3` уже загружена в том, `ollama pull` после обычного перезапуска не
 нужен. Из хоста узел доступен как `http://127.0.0.1:11434`, из контейнеров —
@@ -187,12 +194,11 @@ dotnet user-secrets set "Ollama:BaseUrl" "http://10.42.0.100:11434"
 «Адрес узла эмбеддингов» — при `http://bge-m3:11434` на хосте `embeddings/status`
 покажет `nodeAvailable: false`, и кандидаты будут только лексическими.
 
-MS SQL: `sa` в строке подключения приложения не используется. Логины —
-`app_sklad01` (`db_owner` только в `Sklad_v4.1.1` и `Sklad_v1_HR`),
-`srv_admin` (создание клиентских баз), `srv_backup` (только `BACKUP DATABASE`);
-пароли — в `/mnt/developer/mssql-dev/.env` (chmod 600), строка подключения
-приложения — в user-secrets (`dotnet user-secrets list`). Подробности —
-`/mnt/developer/mssql-dev/README.md`.
+PostgreSQL: приложение ходит под ролью `app_client1` (без суперпользователя);
+пароль — в `/mnt/developer/postgres-dev/.env`, строка подключения приложения —
+**только в user-secrets** (`dotnet user-secrets list`); в
+`appsettings.Development.json` её нет, чтобы пароль не попадал в git.
+Подробности стенда и переноса данных — `/mnt/developer/postgres-dev/README.md`.
 
 Таймауты генерации берутся из настроек: у Ollama — `AddTimeout(TimeoutSeconds)`,
 у DeepSeek — попытка `TimeoutSeconds`, весь запрос с учётом одного ретрая —
@@ -221,31 +227,34 @@ HTTP-ответ считается признаком доступной сет�
 Описание UI-индикатора и страницы «Админ → LLM» — в документации фронтенда
 `/mnt/developer/wsv3/README.md`.
 
-## Identity и миграции
+## Identity и схема БД
+
+Обе базы управляются SQL-скриптами PostgreSQL, а не EF-миграциями:
 
 ```bash
-cd SkladNew/SkladX01
+# схема основной БД: таблицы → индексы (включая HNSW) → триггеры → представления
+psql -d sklad_v4_1 -f ../db/pg_sklad_v4_1/create-tables.sql
+psql -d sklad_v4_1 -f ../db/pg_sklad_v4_1/create-indexes.sql
+psql -d sklad_v4_1 -f ../db/pg_sklad_v4_1/create-triggers.sql
+psql -d sklad_v4_1 -f ../db/pg_sklad_v4_1/create-views.sql
 
-# применить схему Identity к Sklad_v1_HR
-dotnet tool restore
-dotnet tool run dotnet-ef database update \
-  --project HRDB --startup-project SkladApi --context HRContext
-
-# пересоздать идемпотентный SQL-скрипт после изменения модели
-dotnet tool run dotnet-ef migrations script --idempotent \
-  --project HRDB --startup-project SkladApi --context HRContext \
-  -o ../db/sklad_v1_hr/create-identity-tables.sql
+# схема HR/Identity
+psql -d sklad_v1_hr -f ../db/pg_sklad_v1_hr/create-tables.sql
+psql -d sklad_v1_hr -f ../db/pg_sklad_v1_hr/create-indexes.sql
+psql -d sklad_v1_hr -f ../db/pg_sklad_v1_hr/create-identity-tables.sql
 ```
 
-`SkladContext` намеренно **не** управляется миграциями: схема `Sklad_v4.1.1`
-создаётся SQL-скриптами, а EF-модели только читают и пишут данные. Скрипты и
-описание БД — в `../db/sklad_v4_1` и `../README.md`.
+Старые SQL Server-миграции `HRDB/Data/Migrations` удалены: таблицы Identity
+`sklad_v1_hr` созданы скриптом `create-identity-tables.sql` (история
+`__EFMigrationsHistory` сохранена). `SkladContext` и `HRContext` работают через
+`UseNpgsql(..., o => o.UseVector())`. Скрипты и описание БД — в
+`../db/pg_sklad_v4_1`, `../db/pg_sklad_v1_hr` и `../README.md`.
 
 ## Основные группы API
 
 | Маршрут | Назначение |
 |---|---|
-| `/api/health` | диагностика подключения к SQL Server |
+| `/api/health` | диагностика подключения к PostgreSQL и расширения `vector` |
 | `/api/clients` | клиенты, сделки, накладные, платежи, возвраты |
 | `/api/suppliers` | поставщики, сделки, приходы, выплаты, возвраты |
 | `/api/nomenclature` | номенклатура, поиск, кандидаты, эмбеддинги |
@@ -266,7 +275,8 @@ GET  /api/clients?phone=&alias=&city=&q=&sort=&dir=&activeOnly=
 GET  /api/clients/{id}
 GET  /api/clients/{id}/summary
 GET  /api/clients/{id}/marks
-POST /api/clients/{id}/marks                         { "дата"?: ISO, "комментарий"?: string }
+POST /api/clients/{id}/marks                         { "номер"?: string, "дата"?: ISO, "комментарий"?: string }
+POST /api/clients/{id}/deals                         алиас /marks, тело то же
 GET  /api/clients/marks/{dealId:guid}/products
 POST /api/clients/marks/{dealId:guid}/products       { "дата"?, "комментарий"?, "строки": [...] }
 GET  /api/clients/marks/{dealId:guid}/payments
@@ -283,6 +293,17 @@ POST /api/clients/voice-search                       { "rawText": "..." }
 Номер `НомерСделки` (`R-000151`) выдаёт последовательность `seq_НомерСделки`
 через DEFAULT — в запросе его не передают. Неизвестный клиент в `POST` даёт 404.
 
+При создании сделки `номер` необязателен: пустое значение или пробелы — номер
+выдаёт DEFAULT. Явный номер до 20 символов сохраняется как есть, но форматы
+`R-\d{6}` и `P-\d{6}` зарезервированы за автогенерацией — на ручной ввод API
+отвечает 400. Дубликат номера (уникальный индекс) — 409, комментарий длиннее
+500 символов — 400. Маршруты `/marks` и `/deals` полностью равнозначны.
+
+`GET .../products/{id}/rows` отдаёт строки расходной накладной с `единица`
+(сокращение из `dbo.ЕдИзмерения` через `LEFT JOIN`) — поле нужно печатной форме.
+Для возвратов (`Type = 6`, номер с префиксом `В-`) количество и сумма приходят
+отрицательными, как хранятся в БД; печатная форма приводит их к положительным.
+
 ### Поставщики
 
 ```text
@@ -290,6 +311,7 @@ GET    /api/suppliers?...
 GET    /api/suppliers/{id:int}
 GET    /api/suppliers/{id:int}/summary
 GET    /api/suppliers/{id:int}/deals
+POST   /api/suppliers/{id:int}/deals                { "номер"?: string, "дата"?: ISO, "комментарий"?: string }
 GET    /api/suppliers/deals/{dealId:guid}/products
 GET    /api/suppliers/deals/{dealId:guid}/payments
 POST   /api/suppliers/deals/{dealId:guid}/receipts           приход (dbo.Приход, Type=1; возврат — Type=6, префикс ВП-)
@@ -306,6 +328,12 @@ DELETE /api/suppliers/deals/{dealId:guid}/payments/{id:int}
 Для возвратных приходов (`Type = 6`) количество и сумма приходят
 отрицательными, как хранятся в БД.
 
+`POST /api/suppliers/{id}/deals` создаёт сделку поставщика. Номер `P-000151`
+выдаёт последовательность `seq_НомерСделкиПоставщика`; правила для явного номера
+те же, что у клиента: до 20 символов, форматы `R-\d{6}` и `P-\d{6}`
+зарезервированы (400), дубликат — 409, неизвестный поставщик — 404. Ответ `201`
+содержит `id`, `номер`, `долг: 0` и `комментарий`.
+
 ### Номенклатура и справочники
 
 ```text
@@ -313,6 +341,12 @@ GET  /api/nomenclature?q=&limit=                       активная номе
 GET  /api/nomenclature/quick-search?q=&limit=          SQL LIKE, без Ollama
 GET  /api/nomenclature/references
 GET  /api/nomenclature/next-code                       следующий свободный код НМ-00042
+GET  /api/nomenclature/{id:int}                        полная карточка для админки
+PUT  /api/nomenclature/{id:int}                        полное сохранение карточки + характеристики
+GET  /api/nomenclature/{id:int}/photo                  ссылка на складское фото
+POST /api/nomenclature/{id:int}/photo                  загрузка/замена складского фото
+DELETE /api/nomenclature/{id:int}/photo                удаление складского фото
+GET  /api/nomenclature/admin?статусВитрины=            список + статусы витрины
 GET  /api/nomenclature/{id:int}/last-price?supplierId= последняя закупка: свой поставщик → любой → карточка
 GET  /api/nomenclature/kinds/{видId:int}/characteristics
 GET  /api/nomenclature/candidates?q=&limit=            косинус Ollama + Левенштейн
@@ -323,7 +357,7 @@ GET  /api/references/{types|groups|kinds}
 ```
 
 Два разных поиска номенклатуры: **клавиатура** → `quick-search` (LIKE по
-`Код/Артикул/Название`, `TOP 15`, без ИИ); **голос** → `candidates` (вектор +
+`Код/Артикул/Название`, `LIMIT 15`, без ИИ); **голос** → `candidates` (вектор +
 Левенштейн для опечаток и синонимов).
 
 ### Прочее
@@ -334,9 +368,89 @@ GET  /api/audit/{entityType}/{entityId}?limit=50       invoice | payment | suppl
 POST /api/recognition/parse                             multipart: image и/или text (+ audio — устаревший канал)
 POST /api/recognition/parse-async                       multipart: image + text + connectionId → 202 { jobId }; SignalR /hubs/parsing
 GET  /api/warehouses
-GET  /api/storefront/...
+GET  /api/storefront/categories                         плоский список в порядке дерева (уровни, счётчики)
+GET  /api/storefront/categories/{id:int}                одна категория
+POST /api/storefront/categories                         создать корневую/дочернюю (409 — slug или группа заняты)
+PUT  /api/storefront/categories/{id:int}                изменить (цикл родителя → 400)
+DELETE /api/storefront/categories/{id:int}              только без детей и товаров (иначе 409)
+PATCH /api/storefront/categories/{id:int}/visibility    показывать/скрыть
+PATCH /api/storefront/categories/{id:int}/move          {"направление":"вверх"|"вниз"}, нормализация порядка
+POST /api/storefront/categories/{id:int}/image          обложка категории (multipart file)
+DELETE /api/storefront/categories/{id:int}/image        удалить обложку и файл
+GET  /api/storefront/categories/slug-suggestion?title=&excludeId=  уникальный slug категории
+GET  /api/storefront/products/{id:int}                  витринное представление (+ категория и автокатегория)
+PUT  /api/storefront/products/{id:int}                  публикация, ЧПУ, тексты, SEO, атрибуты, категория
+GET  /api/storefront/slug-suggestion?title=&excludeId=  уникальный slug
+POST /api/storefront/products/{id:int}/photos           загрузка нескольких фото
+PUT  /api/storefront/products/{id:int}/photos/order     порядок и главное фото
+PATCH /api/storefront/photos/{photoId:int}              alt / главное / порядок
+DELETE /api/storefront/photos/{photoId:int}             удалить фото и файл
 GET/PUT /api/llm/...                                   см. «Управление LLM из админки»
 ```
+
+### Витринные категории
+
+Схема: `db/sklad_v4_1_1/alter-web-categories.sql` — таблица
+`dbo.КатегорииСайта` (дерево, независимое от складских групп) и
+`ТоварВитрины.КатегорияСайтаId`.
+
+- Складская группа → категория: `КатегорииСайта.СкладскаяГруппаId`
+  (уникально; занятая группа → `409`). Товар привязывается явно через
+  `категорияСайтаId` в `PUT /api/storefront/products/{id}`; `null` —
+  автоматически по группе.
+- Ответ товара содержит `категорияСайтаId`, `автоКатегорияId`,
+  `автоКатегорияНазвание`, `эффективнаяКатегорияНазвание`.
+- Удаление категории блокируется, если есть дочерние категории или любые
+  товары (явные и автоматические) → `409`.
+- `Порядок` пересортировывается обменом с соседом и нормализуется `0..n-1`.
+
+### PIM витрины
+
+Схема: `db/sklad_v4_1_1/alter-storefront-pim.sql` (расширяет `ТоварВитрины`,
+переводит `ФотоВитрины` на пути, добавляет `ФотоНоменклатуры`,
+`ВитринныйАтрибут`, `ЗначениеВитринногоАтрибута` и включает публикацию
+существующих товаров с `ПоказыватьВМагазине = 1`).
+
+Порядок миграции:
+
+```bash
+# 1. Схема
+sqlcmd -i db/sklad_v4_1_1/alter-storefront-pim.sql
+
+# 2. Перенос старых BLOB (если они есть)
+cd SkladX01/SkladApi
+dotnet run -- --migrate-media
+
+# 3. После проверки — удалить BLOB-колонки
+sqlcmd -i ../../db/sklad_v4_1_1/finalize-storefront-pim.sql
+```
+
+Настройки медиа (те же у `ShopApi`):
+
+```json
+"Media": {
+  "StoragePath": "../media",
+  "PublicBaseUrl": "http://localhost:5250",
+  "MaxFileBytes": 8388608,
+  "MaxPhotosPerProduct": 10
+}
+```
+
+Файлы лежат в `SkladX01/media`: `products/{id}/{guid}.{ext}`,
+`warehouse/{id}/{guid}.{ext}`. В БД — только относительный путь.
+Публичная раздача — `ShopApi` по `/media/...`.
+
+Правила:
+
+- slug генерируется на бэкенде транслитом; явный конфликт — `409` +
+  `suggestedSlug`;
+- публикация без фото разрешена, но в списке показывается «Без фото»;
+- базовая единица необязательна: `базоваяЕдИзмId = null` означает «не задана»
+  (в UI — «— не выбран —»); значения `<= 0` нормализуются в `null`;
+- сменить или очистить базовую единицу нельзя, если по позиции есть
+  приход/расход (`400`);
+- `PUT /api/nomenclature/{id}` сохраняет карточку и характеристики одной
+  транзакцией и позволяет очищать необязательные поля (в отличие от `PATCH`).
 
 Текст с клавиатуры и фото разбирает один и тот же `POST /api/recognition/parse`
 (локальная модель → DeepSeek). Серверного сопоставления с номенклатурой нет:
@@ -355,6 +469,7 @@ GET/PUT /api/llm/...                                   см. «Управлен�
 | `МеткаРасчетDto` | `id` (Guid-строка), `номер`, `долг`, `комментарий` |
 | `ОтпущенныйТоварDto` | `id`, `номер`, `дата`, `сумма`, `сделкаId` |
 | `ПринятыеДеньгиDto` | `id`, `дата`, `сумма`, `сделкаId` |
+| `СтрокаНакладнойDto` | `id`, `номенклатураId`, `номенклатура`, `единица`, `количество`, `цена`, `сумма` |
 | `СтрокаПриходаDto` | `id`, `номенклатураId`, `номенклатура`, `единица`, `количество`, `цена`, `сумма` |
 
 ## Приёмка накладной по фото и тексту
@@ -365,8 +480,8 @@ GET/PUT /api/llm/...                                   см. «Управлен�
   фактически приняли», `audio` — необязательный устаревший канал (WAV 16 кГц,
   моно, 16 бит до 10 МБ; webm/opus → 415). Нужен хотя бы один из `image`/`text`.
 - Если `text` передан — он идёт в разбор как есть, Whisper не вызывается; если
-  текста нет, а аудио есть — речь распознаётся локально (`Whisper.net`, модель
-  `Models/ggml-base.bin`, настройка `Whisper:ModelPath`; без модели — 503).
+  текста нет, а аудио есть — речь расшифровывает внешний X-01 Whisper через
+  HTTP (`Whisper:Endpoint`; пустой адрес — 503).
 - Картинку и текст разбирает `Ollama:Model` (`gemma4:e4b`); схема ответа —
   ` JSON Schema.md`, всё передаётся в `format`, `think: false`.
 - Ответ — шапка документа (`document_number`, `document_date`, `supplier_name`,
@@ -377,6 +492,44 @@ GET/PUT /api/llm/...                                   см. «Управлен�
 - Коды: 400 — нет ни фото, ни текста или текст длиннее 4000; 413 — размер;
   415 — формат; 502 — Ollama или невалидный JSON; 503 — нет модели Whisper
   (только аудиоканал) или модель отключена; 504 — таймаут.
+
+### Голосовой ввод: X-01 Whisper
+
+Распознавание речи вынесено из процесса API в отдельный контейнер
+`x01-whisper-dev` (`fedirz/faster-whisper-server`, OpenAI-совместимый API).
+В `SkladApi` нет ни `Whisper.net`, ни `ggml-*.bin`, ни нативных `.so`.
+
+`POST /api/recognition/transcribe` (`multipart/form-data`):
+
+- `audio` — WAV 16 кГц, моно, 16 бит до 10 МБ; webm/opus → 415;
+- ответ `{ "text": "..." }` (пустая строка, если VAD отбросил тишину);
+- коды: 400 — нет аудио; 413 — размер; 415 — формат; 502 — сервер распознавания
+  вернул ошибку или недоступен; 503 — не задан `Whisper:Endpoint`; 504 — таймаут.
+
+Настройки (секция `Whisper` в `appsettings.json`):
+
+```json
+"Whisper": {
+  "Endpoint": "http://127.0.0.1:8010",
+  "Model": "Systran/faster-whisper-small",
+  "TimeoutSeconds": 120,
+  "Required": false
+}
+```
+
+- `Endpoint` — базовый адрес контейнера; пусто → голосовые запросы отвечают 503,
+  остальной API работает.
+- `Model` — имя модели в поле `model`; сервер загружает её по требованию и
+  выгружает после простоя (`WHISPER__TTL`).
+- `TimeoutSeconds` — 120: холодная загрузка small-модели занимает до ~85 с.
+- `Required: true` — приложение не стартует без заданного `Endpoint`.
+- `GET /api/health` возвращает блок
+  `whisper: { configured, available, model, endpoint }`; проба `/health`
+  контейнера кэшируется на 10 с, чтобы health не висел при лежащем сервере.
+
+Клиент (`WhisperTranscriber`) отправляет `file`, `model`, `language=ru`,
+`response_format=json`, `vad_filter=true`, `temperature=0`. `vad_filter`
+обязателен: без него Whisper «додумывает» текст на тишине.
 
 ## Технические ограничения ИИ (Ollama, Whisper, фото)
 
@@ -397,16 +550,19 @@ GET/PUT /api/llm/...                                   см. «Управлен�
 
 **Голос**
 
-- `Whisper.net` регистрируется как **singleton** (`WhisperTranscriber`). Создание
-  `WhisperFactory.FromPath` на каждый запрос читает модель (142 МБ) заново:
-  первый запрос 10.5 с, повтор с singleton — 2.5 с.
+- `WhisperTranscriber` — **HTTP-клиент** (`IHttpClientFactory`, именованный
+  `whisper`, `Timeout.InfiniteTimeSpan` на `HttpClient`; таймаут запроса задаёт
+  `Whisper:TimeoutSeconds`). Модель и нативные библиотеки живут в контейнере
+  `x01-whisper-dev`; в `SkladApi` их больше нет.
+- Холодная загрузка модели в контейнере — до ~85 с, прогретый запрос — доли
+  секунды. Таймаут меньше 120 с роняет первый запрос после простоя.
 - Ollama `/api/chat` **игнорирует** поле `audio` («no audio was provided») —
   голос без Whisper не распознаётся.
 - Сервер принимает только WAV PCM 16 кГц, моно, 16 бит (`WavFormat`). Браузерный
   `MediaRecorder` отдаёт webm/opus, `ffmpeg` на сервере нет → 415 с просьбой
   сконвертировать. Конвертация живёт на клиенте (`wsv3`, `shared/wav-encoder.ts`).
-- Модель `Models/ggml-base.bin` (142 МБ) в git не хранится; команда скачивания —
-  `SkladNew/docs/help/deploy.md`.
+- Без `vad_filter=true` модель галлюцинирует на тишине (выдаёт посторонний
+  текст); с VAD — пустая строка.
 
 **Изображения**
 
@@ -427,29 +583,32 @@ GET/PUT /api/llm/...                                   см. «Управлен�
   `null` вместо `qty_doc`/`qty_fact` (текст без числа) —
   `RecognitionDocumentParser` считает это нулём, а страница подставляет
   количество 1, чтобы строку можно было сохранить.
-- `candidates` — один запрос на позицию: 20 позиций = 20 вызовов Ollama и чтений
-  таблицы векторов. Для накладной используйте `POST /candidates/batch`: один вызов
-  эмбеддингов (`/api/embed` принимает массив) и одно чтение векторов на весь
-  документ; лимит — 100 позиций, пустые запросы отбрасываются. Фронт режет
+- `candidates` — один запрос на позицию: нативный поиск `<=>` по HNSW-индексу
+  в PostgreSQL. Для накладной используйте `POST /candidates/batch`: один вызов
+  эмбеддингов (`/api/embed` принимает массив) и отдельный `<=>`-поиск на каждую
+  позицию; лимит — 100 позиций, пустые запросы отбрасываются. Фронт режет
   документ на пачки по 100 строк, поэтому накладная крупнее лимита не теряет
   кандидатов целиком.
 - Цена в приходе: распознанная из накладной не перезаписывается; если она 0 —
   `GET /api/nomenclature/{id}/last-price` (свой поставщик → любой → карточка).
   Возвраты (`Type = 6`), нулевые цены и количества не учитываются.
-- Качество `candidates` зависит от заполненной колонки `[Вектор]`
+- Качество `candidates` зависит от заполненной колонки `"Вектор"`
   (`POST /api/nomenclature/embeddings/rebuild`); новые позиции получают вектор
   в `Create` и добираются `EmbeddingBackfillService`.
 - Размерность вектора задаётся `Embedding:Dimensions` и должна совпадать с
   моделью (`bge-m3` = 1024). `OllamaEmbeddingService` проверяет длину ответа и
   падает с понятной ошибкой, если модель вернула другое число измерений.
   При смене модели — пересобрать векторы кнопкой в админке или дождаться
-  `EmbeddingBackfillService`: старые векторы отсекаются по `DATALENGTH`.
-- Колонка `[Вектор]` — `varbinary(4096)` (1024 float × 4 байта). Расширение до
-  большего размера безопасно: `ALTER COLUMN` не теряет данные, скрипт —
-  `db/sklad_v4_1/alter-nomenclature-vector.sql`.
+  `EmbeddingBackfillService`: старые векторы отсекаются по `vector_dims`.
+- Колонка `"Вектор"` — `vector(1024)` (pgvector) с HNSW-индексом
+  `IX_Номенклатура_Вектор_HNSW` (`vector_cosine_ops`); DDL —
+  `db/pg_sklad_v4_1/create-tables.sql` и `create-indexes.sql`.
 
 **Коды ошибок**
 
+- Ошибки PostgreSQL маппятся по SQLSTATE: `23505` (уникальность) → `409`,
+  `23503`/`23514` (FK/CHECK) → `400`/`409`, `22001` (длинное значение) → `400`,
+  `P0001` (триггеры `51xxx`) → `400`; прочие `NpgsqlException` → `503`.
 - Локальная модель недоступна → `502` (не 500). Модель выключена
   (`Ollama:Enabled=false`) → `503` с понятным текстом.
 - Узел эмбеддингов недоступен → `502`, сервис эмбеддингов выключен

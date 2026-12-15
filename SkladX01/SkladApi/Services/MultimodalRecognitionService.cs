@@ -6,7 +6,7 @@ namespace SkladApi.Services;
 /// Оркестратор распознавания накладной: приводит вход к «фото + текст»,
 /// затем делегирует разбор умному роутеру (локальная Ollama → облако DeepSeek).
 /// Текст приёмщика используется напрямую; устаревший аудиоканал расшифровывает
-/// локальный Whisper.
+/// локальный X-01 Whisper (HTTP-контейнер).
 /// </summary>
 public sealed class MultimodalRecognitionService : IMultimodalRecognitionService
 {

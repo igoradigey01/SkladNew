@@ -1,5 +1,6 @@
-using Microsoft.AspNetCore.Mvc;
+﻿using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging.Abstractions;
+using Pgvector;
 using SkladApi.Controllers;
 using SkladApi.Dtos;
 using SkladApi.Repositories;
@@ -15,7 +16,7 @@ public class NomenclatureCandidatesBatchTests
         Id = 1,
         Название = "Шайба Цинк_10",
         ЦенаПродажная = 280,
-        Вектор = VectorMath.ToBytes([1f, 0f, 0f]),
+        Вектор = new Vector(new float[] { 1f, 0f, 0f }),
     };
 
     private static readonly НоменклатураВекторDto Гайка = new()
@@ -23,7 +24,7 @@ public class NomenclatureCandidatesBatchTests
         Id = 2,
         Название = "Гайка Цинк_10",
         ЦенаПродажная = 250,
-        Вектор = VectorMath.ToBytes([0f, 1f, 0f]),
+        Вектор = new Vector(new float[] { 0f, 1f, 0f }),
     };
 
     [Fact]
@@ -284,6 +285,28 @@ public class NomenclatureCandidatesBatchTests
         public Task<IReadOnlyList<НоменклатураВекторDto>> GetWithVectorAsync() =>
             Task.FromResult(WithVector);
 
+        public Task<IReadOnlyList<НоменклатураВекторDto>> SearchByVectorAsync(
+            Vector query, int limit)
+        {
+            var q = query.ToArray();
+            var rows = WithVector
+                .Select(row => new НоменклатураВекторDto
+                {
+                    Id = row.Id,
+                    Название = row.Название,
+                    ЦенаПродажная = row.ЦенаПродажная,
+                    Вектор = row.Вектор,
+                    Cosine = row.Вектор is null
+                        ? 0
+                        : VectorMath.Cosine(q, VectorMath.ToFloats(row.Вектор)),
+                })
+                .OrderByDescending(row => row.Cosine)
+                .Take(limit)
+                .ToList();
+
+            return Task.FromResult<IReadOnlyList<НоменклатураВекторDto>>(rows);
+        }
+
         public Task<(int Total, int WithVector)> GetVectorStatsAsync() =>
             Task.FromResult((WithVector.Count, WithVector.Count));
 
@@ -306,7 +329,7 @@ public class NomenclatureCandidatesBatchTests
         public Task<IReadOnlyList<НоменклатураВекторDto>> GetWithoutVectorAsync() =>
             Task.FromResult<IReadOnlyList<НоменклатураВекторDto>>([]);
 
-        public Task UpdateVectorAsync(int id, byte[] vector) => Task.CompletedTask;
+        public Task UpdateVectorAsync(int id, Vector vector) => Task.CompletedTask;
 
         public Task<int> CreateAsync(СоздатьНоменклатуруRequest request) => Task.FromResult(1);
 

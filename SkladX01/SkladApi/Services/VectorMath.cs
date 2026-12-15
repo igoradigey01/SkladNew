@@ -1,30 +1,18 @@
+using Pgvector;
+
 namespace SkladApi.Services;
 
 /// <summary>
-/// Кодирование float-векторов в байты для колонки varbinary(4096) и косинусное сходство.
-/// bge-m3 = 1024 float × 4 байта = 4096 байт.
+/// Преобразование float-векторов в pgvector.Vector и косинусное сходство
+/// (для лексического fallback и тестов).
 /// </summary>
 public static class VectorMath
 {
-    public static byte[] ToBytes(float[] vector)
+    public static Vector ToVector(float[] vector) => new(vector);
+
+    public static float[] ToFloats(Vector? vector)
     {
-        var bytes = new byte[vector.Length * sizeof(float)];
-        Buffer.BlockCopy(vector, 0, bytes, 0, bytes.Length);
-
-        return bytes;
-    }
-
-    public static float[] ToFloats(byte[]? vector)
-    {
-        if (vector is null)
-        {
-            return [];
-        }
-
-        var values = new float[vector.Length / sizeof(float)];
-        Buffer.BlockCopy(vector, 0, values, 0, vector.Length);
-
-        return values;
+        return vector?.ToArray() ?? [];
     }
 
     public static double Cosine(float[] left, float[] right)

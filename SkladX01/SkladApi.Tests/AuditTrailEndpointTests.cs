@@ -182,7 +182,8 @@ public class AuditTrailEndpointTests
 
         var ok = Assert.IsType<OkObjectResult>(result.Result);
         var returned = Assert.IsAssignableFrom<IReadOnlyList<СтрокаНакладнойDto>>(ok.Value);
-        Assert.Single(returned);
+        var row = Assert.Single(returned);
+        Assert.Equal("лист", row.Единица);
     }
 
     [Fact]
@@ -280,6 +281,7 @@ public class AuditTrailEndpointTests
         Id = id,
         НоменклатураId = 100 + id,
         Номенклатура = $"Товар {id}",
+        Единица = "лист",
         Количество = quantity,
         Цена = price,
         Сумма = Math.Round(quantity * price, 2, MidpointRounding.AwayFromZero),
@@ -466,7 +468,7 @@ public class AuditTrailEndpointTests
             Task.FromResult<IReadOnlyList<МеткаРасчетDto>>([]);
 
         public Task<МеткаРасчетDto> CreateAsync(
-            int clientId, DateTime? date, string? comment) =>
+            int clientId, DateTime? date, string? comment, string? number = null) =>
             Task.FromResult(new МеткаРасчетDto());
     }
 

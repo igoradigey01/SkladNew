@@ -1,6 +1,7 @@
-using Microsoft.AspNetCore.Mvc;
-using Microsoft.Data.SqlClient;
+﻿using Microsoft.AspNetCore.Mvc;
+using Npgsql;
 using Microsoft.Extensions.Options;
+using Pgvector;
 using SkladApi.Dtos;
 using SkladApi.Repositories;
 using SkladApi.Services;
@@ -12,11 +13,14 @@ namespace SkladApi.Controllers;
 [Route("api/nomenclature")]
 public class NomenclatureController : ControllerBase
 {
-    // Ограничения dbo.Номенклатура: long values otherwise fail with SQL 2628.
+    // Ограничения "Номенклатура": длинные значения отклоняются PostgreSQL (22001).
     private const int МаксимальнаяДлинаКода = 20;
     private const int МаксимальнаяДлинаНазвания = 200;
     private const int МаксимальнаяДлинаАртикула = 50;
     private const int МаксимальнаяДлинаКраткогоНазвания = 50;
+    private const int МаксимальнаяДлинаСтраны = 50;
+    private const int МаксимальнаяДлинаОписания = 1000;
+    private const int МаксимальнаяДлинаЗначенияХарактеристики = 500;
 
     // Верхняя граница батча: одна накладная крупнее вряд ли будет, а Ollama
     // получает один HTTP-запрос на весь список.
@@ -25,15 +29,18 @@ public class NomenclatureController : ControllerBase
     private readonly IНоменклатураRepository _номенклатура;
     private readonly IEmbeddingService _embeddings;
     private readonly ILogger<NomenclatureController> _logger;
+    private readonly MediaStorage? _media;
 
     public NomenclatureController(
         IНоменклатураRepository номенклатура,
         IEmbeddingService embeddings,
-        ILogger<NomenclatureController> logger)
+        ILogger<NomenclatureController> logger,
+        MediaStorage? media = null)
     {
         _номенклатура = номенклатура;
         _embeddings = embeddings;
         _logger = logger;
+        _media = media;
     }
 
     /// <summary>Активная номенклатура; поиск по названию или артикулу.</summary>
@@ -86,26 +93,26 @@ public class NomenclatureController : ControllerBase
         {
             query = await _embeddings.GetEmbeddingAsync(q.Trim(), cancellationToken);
         }
-        catch (HttpRequestException exception)
+        catch (Exception exception)
+            when (!cancellationToken.IsCancellationRequested
+                && exception is HttpRequestException or TaskCanceledException)
         {
-            _logger.LogError(exception, "Сервис эмбеддингов недоступен");
+            _logger.LogWarning(
+                exception, "Эмбеддинг недоступен — лексический fallback в search");
 
-            return StatusCode(
-                StatusCodes.Status502BadGateway,
-                new { error = "Сервис эмбеддингов недоступен. Проверьте настройки блока «Эмбеддинги»." });
+            return Ok(await LexicalSearchAsync(q.Trim(), limit));
         }
 
-        var rows = await _номенклатура.GetWithVectorAsync();
+        var rows = await _номенклатура.SearchByVectorAsync(
+            new Vector(query), Math.Clamp(limit, 1, 50));
 
         var scored = rows
             .Select(row => new
             {
                 row.Id,
                 name = row.Название,
-                score = Math.Round(VectorMath.Cosine(query, VectorMath.ToFloats(row.Вектор)), 4),
+                score = Math.Round(row.Cosine ?? 0, 4),
             })
-            .OrderByDescending(item => item.score)
-            .Take(Math.Clamp(limit, 1, 50))
             .ToList();
 
         return Ok(scored);
@@ -149,9 +156,10 @@ public class NomenclatureController : ControllerBase
             return Ok(await LexicalCandidatesAsync(text, limit));
         }
 
-        var rows = await _номенклатура.GetWithVectorAsync();
+        var rows = await _номенклатура.SearchByVectorAsync(
+            new Vector(query), CandidatePool(limit));
 
-        var scored = ScoreCandidates(text, query, rows, limit);
+        var scored = ScoreCandidates(text, rows, limit);
 
         return scored.Count == 0
             ? Ok(await LexicalCandidatesAsync(text, limit))
@@ -207,13 +215,13 @@ public class NomenclatureController : ControllerBase
             return Ok(await LexicalBatchAsync(queries, limit));
         }
 
-        var rows = await _номенклатура.GetWithVectorAsync();
-
         var results = new List<CandidatesBatchItem>(queries.Count);
 
         for (var index = 0; index < queries.Count; index++)
         {
-            var scored = ScoreCandidates(queries[index], vectors[index], rows, limit);
+            var rows = await _номенклатура.SearchByVectorAsync(
+                new Vector(vectors[index]), CandidatePool(limit));
+            var scored = ScoreCandidates(queries[index], rows, limit);
 
             results.Add(new CandidatesBatchItem(
                 queries[index],
@@ -226,7 +234,7 @@ public class NomenclatureController : ControllerBase
     }
 
     /// <summary>
-    /// Пересобирает векторы номенклатуры: добавляет колонку [Вектор], если её нет,
+    /// Пересобирает векторы номенклатуры: проверяет колонку "Вектор" (vector(1024))
     /// и считает эмбеддинги для строк, где вектор пуст или неверной длины.
     /// </summary>
     [HttpPost("embeddings/rebuild")]
@@ -256,7 +264,7 @@ public class NomenclatureController : ControllerBase
 
                 for (var index = 0; index < chunk.Length; index++)
                 {
-                    await _номенклатура.UpdateVectorAsync(chunk[index].Id, VectorMath.ToBytes(vectors[index]));
+                    await _номенклатура.UpdateVectorAsync(chunk[index].Id, new Vector(vectors[index]));
                     updated++;
                 }
             }
@@ -319,13 +327,13 @@ public class NomenclatureController : ControllerBase
         {
             return Ok(new { код = await _номенклатура.GetNextCodeAsync() });
         }
-        catch (SqlException exception)
+        catch (PostgresException exception)
         {
             _logger.LogError(exception, "Не удалось вычислить следующий код номенклатуры");
 
             return StatusCode(
                 StatusCodes.Status503ServiceUnavailable,
-                new { error = "Справочник номенклатуры недоступен: проверьте SQL Server." });
+                new { error = "Справочник номенклатуры недоступен: проверьте PostgreSQL." });
         }
     }
 
@@ -364,12 +372,167 @@ public class NomenclatureController : ControllerBase
         [FromQuery] int? единицаId,
         [FromQuery] DateTime? датаС,
         [FromQuery] DateTime? датаПо,
+        [FromQuery] string? статусВитрины,
         [FromQuery] int limit = 100)
     {
         var rows = await _номенклатура.SearchAdminAsync(
-            q, типId, группаId, видId, единицаId, датаС, датаПо, limit);
+            q, типId, группаId, видId, единицаId, датаС, датаПо, limit, статусВитрины);
 
         return Ok(rows);
+    }
+
+    /// <summary>Полная карточка номенклатуры для админки.</summary>
+    [HttpGet("{id:int}")]
+    public async Task<ActionResult<НоменклатураКарточкаDto>> Card(
+        int id,
+        CancellationToken cancellationToken)
+    {
+        var card = await _номенклатура.GetCardAsync(id);
+
+        if (card is null)
+        {
+            return NotFound(new { error = "Номенклатура не найдена." });
+        }
+
+        if (_media is not null && !string.IsNullOrWhiteSpace(card.ФотоОтносительныйПуть))
+        {
+            card.ФотоУрл = _media.GetPublicUrl(card.ФотоОтносительныйПуть);
+        }
+
+        return Ok(card);
+    }
+
+    /// <summary>Полное сохранение карточки и характеристик (PUT).</summary>
+    [HttpPut("{id:int}")]
+    public async Task<IActionResult> UpdateCard(
+        int id,
+        [FromBody] ОбновитьНоменклатуруКарточкуDto? request,
+        CancellationToken cancellationToken)
+    {
+        if (request is null)
+        {
+            return BadRequest(new { error = "Тело запроса пусто." });
+        }
+
+        if (string.IsNullOrWhiteSpace(request.Название))
+        {
+            return BadRequest(new { error = "Название обязательно." });
+        }
+
+        if (request.Название.Trim().Length > МаксимальнаяДлинаНазвания)
+        {
+            return BadRequest(
+                new { error = $"Название длиннее {МаксимальнаяДлинаНазвания} символов." });
+        }
+
+        if (request.Артикул?.Trim().Length > МаксимальнаяДлинаАртикула)
+        {
+            return BadRequest(
+                new { error = $"Артикул длиннее {МаксимальнаяДлинаАртикула} символов." });
+        }
+
+        if (request.КраткоеНазвание?.Trim().Length > МаксимальнаяДлинаКраткогоНазвания)
+        {
+            return BadRequest(
+                new { error = $"Краткое название длиннее {МаксимальнаяДлинаКраткогоНазвания} символов." });
+        }
+
+        if (request.СтранаПроисхождения?.Trim().Length > МаксимальнаяДлинаСтраны)
+        {
+            return BadRequest(
+                new { error = $"Страна происхождения длиннее {МаксимальнаяДлинаСтраны} символов." });
+        }
+
+        if (request.Описание?.Trim().Length > МаксимальнаяДлинаОписания)
+        {
+            return BadRequest(
+                new { error = $"Описание длиннее {МаксимальнаяДлинаОписания} символов." });
+        }
+
+        if (request.ЦенаЗакупочная is < 0
+            || request.ЦенаПродажная is < 0
+            || request.ЦенаОптовая is < 0)
+        {
+            return BadRequest(new { error = "Цены не могут быть отрицательными." });
+        }
+
+        if (request.МинимальныйОстаток is < 0
+            || request.МаксимальныйОстаток is < 0
+            || request.СрокГодности is < 0)
+        {
+            return BadRequest(new { error = "Остатки и срок годности не могут быть отрицательными." });
+        }
+
+        if (request.МинимальныйОстаток is decimal min
+            && request.МаксимальныйОстаток is decimal max
+            && max < min)
+        {
+            return BadRequest(
+                new { error = "Максимальный остаток не может быть меньше минимального." });
+        }
+
+        if (request.Характеристики is not null)
+        {
+            foreach (var characteristic in request.Характеристики)
+            {
+                if (characteristic.ХарактеристикаId <= 0)
+                {
+                    return BadRequest(new { error = "У характеристики не задан идентификатор." });
+                }
+
+                if (characteristic.Значение?.Trim().Length > МаксимальнаяДлинаЗначенияХарактеристики)
+                {
+                    return BadRequest(new
+                    {
+                        error = $"Значение характеристики длиннее {МаксимальнаяДлинаЗначенияХарактеристики} символов.",
+                    });
+                }
+            }
+        }
+
+        var current = await _номенклатура.GetCardAsync(id);
+
+        if (current is null)
+        {
+            return NotFound(new { error = "Номенклатура не найдена." });
+        }
+
+        if (request.БазоваяЕдИзмId != current.БазоваяЕдИзмId
+            && await _номенклатура.HasMovementsAsync(id))
+        {
+            return BadRequest(new
+            {
+                error = "Нельзя менять базовую единицу: по позиции уже есть движения прихода/расхода.",
+            });
+        }
+
+        var updated = await _номенклатура.UpdateCardAsync(id, request);
+
+        if (!updated)
+        {
+            return NotFound(new { error = "Номенклатура не найдена." });
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.Название))
+        {
+            try
+            {
+                using var embeddingTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                var vector = await _embeddings.GetEmbeddingAsync(
+                    request.Название.Trim(),
+                    embeddingTimeout.Token);
+                await _номенклатура.UpdateVectorAsync(id, new Vector(vector));
+            }
+            catch (Exception exception)
+            {
+                _logger.LogWarning(
+                    exception,
+                    "Вектор после сохранения карточки позиции {Id} не пересчитан",
+                    id);
+            }
+        }
+
+        return NoContent();
     }
 
     /// <summary>Частичное изменение полей номенклатуры (PATCH).</summary>
@@ -409,7 +572,7 @@ public class NomenclatureController : ControllerBase
             {
                 using var embeddingTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
                 var vector = await _embeddings.GetEmbeddingAsync(request.Название.Trim(), embeddingTimeout.Token);
-                await _номенклатура.UpdateVectorAsync(id, VectorMath.ToBytes(vector));
+                await _номенклатура.UpdateVectorAsync(id, new Vector(vector));
             }
             catch (Exception exception)
             {
@@ -471,11 +634,6 @@ public class NomenclatureController : ControllerBase
                 $"Краткое название длиннее {МаксимальнаяДлинаКраткогоНазвания} символов.");
         }
 
-        if (request.БазоваяЕдИзмId <= 0)
-        {
-            ошибки.Add("Базовая единица измерения обязательна.");
-        }
-
         if (request.ТипId < 1)
         {
             ошибки.Add("Тип номенклатуры обязателен.");
@@ -528,7 +686,7 @@ public class NomenclatureController : ControllerBase
                 var vector = await _embeddings.GetEmbeddingAsync(
                     request.Название.Trim(), embeddingTimeout.Token);
 
-                await _номенклатура.UpdateVectorAsync(id, VectorMath.ToBytes(vector));
+                await _номенклатура.UpdateVectorAsync(id, new Vector(vector));
             }
             catch (Exception exception)
             {
@@ -547,7 +705,7 @@ public class NomenclatureController : ControllerBase
                     название = request.Название.Trim(),
                 });
         }
-        catch (SqlException exception) when (exception.Number is 2601 or 2627)
+        catch (PostgresException exception) when (PostgresErrors.IsUniqueViolation(exception))
         {
             return Conflict(new
             {
@@ -555,7 +713,7 @@ public class NomenclatureController : ControllerBase
                 код = request.Код.Trim(),
             });
         }
-        catch (SqlException exception) when (exception.Number is 547)
+        catch (PostgresException exception) when (PostgresErrors.IsConstraintViolation(exception))
         {
             _logger.LogWarning(exception, "Создание номенклатуры: нарушена ссылка");
 
@@ -568,7 +726,7 @@ public class NomenclatureController : ControllerBase
                 },
             });
         }
-        catch (SqlException exception) when (exception.Number is 2628 or 8152)
+        catch (PostgresException exception) when (PostgresErrors.IsStringTooLong(exception))
         {
             _logger.LogWarning(exception, "Создание номенклатуры: значение слишком длинное");
 
@@ -578,11 +736,11 @@ public class NomenclatureController : ControllerBase
                 details = new[] { "Сократите название, код или артикул." },
             });
         }
-        catch (SqlException exception) when (exception.Number >= 50000)
+        catch (PostgresException exception) when (PostgresErrors.IsTriggerRejection(exception))
         {
             _logger.LogWarning(
-                exception, "Создание номенклатуры отклонено базой (код {Number})",
-                exception.Number);
+                exception, "Создание номенклатуры отклонено базой (SQLSTATE {SqlState})",
+                exception.SqlState);
 
             return BadRequest(new
             {
@@ -590,10 +748,10 @@ public class NomenclatureController : ControllerBase
                 details = new[] { exception.Message },
             });
         }
-        catch (SqlException exception)
+        catch (PostgresException exception)
         {
-            _logger.LogError(exception, "Создание номенклатуры: ошибка SQL {Number}",
-                exception.Number);
+            _logger.LogError(exception, "Создание номенклатуры: ошибка SQLSTATE {SqlState}",
+                exception.SqlState);
 
             return StatusCode(
                 StatusCodes.Status500InternalServerError,
@@ -717,17 +875,19 @@ public class NomenclatureController : ControllerBase
             .ToList();
     }
 
+    /// <summary>Запас ближайших по косинусу кандидатов для гибридной пересортировки.</summary>
+    private static int CandidatePool(int limit) => Math.Clamp(limit * 10, 20, 100);
+
     /// <summary>Гибридный скор: косинус 50% + Левенштейн 50%, числа из разных диапазонов отсекаются.</summary>
     private static List<НоменклатураКандидатDto> ScoreCandidates(
         string text,
-        float[] query,
         IReadOnlyList<НоменклатураВекторDto> rows,
         int limit) =>
         rows
             .Where(row => !FuzzyMatcher.NumbersConflict(text, row.Название))
             .Select(row =>
             {
-                var cosine = VectorMath.Cosine(query, VectorMath.ToFloats(row.Вектор));
+                var cosine = row.Cosine ?? 0;
                 var lexical = FuzzyMatcher.Similarity(text, row.Название);
 
                 return new НоменклатураКандидатDto(
