@@ -14,6 +14,7 @@ public static class AuditEntityTypes
     public const string Client = "Client";
     public const string Supplier = "Supplier";
     public const string CounterpartySettings = "CounterpartySettings";
+    public const string User = "User";
 
     public static string? Normalize(string? entityType) =>
         entityType?.Trim().ToLowerInvariant() switch
@@ -26,6 +27,7 @@ public static class AuditEntityTypes
             "client" or "клиент" => Client,
             "supplier" or "поставщик" => Supplier,
             "counterparty-settings" or "настройки контрагентов" => CounterpartySettings,
+            "user" or "users" or "пользователь" or "пользователи" => User,
             _ => null,
         };
 }

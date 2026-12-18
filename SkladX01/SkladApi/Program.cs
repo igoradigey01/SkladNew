@@ -189,6 +189,9 @@ builder.Services.AddScoped<IEmployeeContext, EmployeeContext>();
 builder.Services.AddScoped<IAuditService, AuditService>();
 builder.Services.AddScoped<ICounterpartyAccessService, CounterpartyAccessService>();
 builder.Services.AddScoped<ICounterpartyService, CounterpartyService>();
+builder.Services.AddScoped<EmployeeCardService>();
+builder.Services.AddScoped<IUserAdminService, UserAdminService>();
+builder.Services.AddScoped<IdentitySeedService>();
 
 // Настройки LLM из админки и единый статус для индикатора в шапке.
 builder.Services.AddSingleton<ILlmSettingsStore, LlmSettingsStore>();
@@ -260,6 +263,14 @@ builder.Services.AddIdentity<ApplicationUser, IdentityRole>(options =>
     {
         options.SignIn.RequireConfirmedAccount = false;
         options.User.RequireUniqueEmail = false;
+
+        // Удобные складские пароли и дефолтные admin/manager: минимум 4 символа,
+        // остальные требования Identity отключены.
+        options.Password.RequiredLength = 4;
+        options.Password.RequireDigit = false;
+        options.Password.RequireLowercase = false;
+        options.Password.RequireUppercase = false;
+        options.Password.RequireNonAlphanumeric = false;
     })
     .AddEntityFrameworkStores<HRContext>()
     .AddDefaultTokenProviders();
@@ -310,6 +321,15 @@ if (args.Any(arg => string.Equals(arg, "--migrate-media", StringComparison.Ordin
         .GetRequiredService<LegacyMediaMigrator>()
         .RunAsync(CancellationToken.None);
     return;
+}
+
+// Идемпотентный seed ролей и учётных записей по умолчанию (admin/manager).
+// Ошибки seed логируются внутри сервиса и не прерывают старт API.
+using (var seedScope = app.Services.CreateScope())
+{
+    await seedScope.ServiceProvider
+        .GetRequiredService<IdentitySeedService>()
+        .SeedAsync();
 }
 
 WarnIfWhisperMissing(app);

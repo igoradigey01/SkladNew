@@ -15,10 +15,20 @@ public class HRContext : IdentityDbContext<ApplicationUser>
     }
 
     public DbSet<Сотрудник> Сотрудники => Set<Сотрудник>();
+    public DbSet<Специальность> Специальности => Set<Специальность>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
+
+        builder.Entity<Специальность>(entity =>
+        {
+            // Таблица уже создана скриптами db/pg_sklad_v1_hr, EF её не создаёт.
+            entity.ToTable("Специальность", table => table.ExcludeFromMigrations());
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).ValueGeneratedOnAdd();
+            entity.Property(e => e.Название).HasMaxLength(100).IsRequired();
+        });
 
         builder.Entity<Сотрудник>(entity =>
         {
@@ -28,9 +38,14 @@ public class HRContext : IdentityDbContext<ApplicationUser>
             entity.Property(e => e.Id).ValueGeneratedOnAdd();
             entity.Property(e => e.Guid).HasDefaultValueSql("gen_random_uuid()");
             entity.HasIndex(e => e.Guid).IsUnique();
-            entity.Property(e => e.Имя).HasMaxLength(100).IsRequired();
-            entity.Property(e => e.Адрес).HasMaxLength(100);
-            entity.Property(e => e.Телефон).HasMaxLength(18);
+            // В БД колонка varchar(200); модель приведена к схеме.
+            entity.Property(e => e.Имя).HasMaxLength(200).IsRequired();
+            entity.Property(e => e.Адрес).HasMaxLength(200);
+            entity.Property(e => e.Телефон).HasMaxLength(36);
+            entity.HasOne(e => e.Специальность)
+                .WithMany(s => s.Сотрудники)
+                .HasForeignKey(e => e.СпециальностьId)
+                .OnDelete(DeleteBehavior.Restrict);
         });
 
         builder.Entity<ApplicationUser>(entity =>
