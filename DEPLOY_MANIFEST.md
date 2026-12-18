@@ -429,6 +429,38 @@ docker exec -i x01-postgres psql -U postgres -d db_client1 -v ON_ERROR_STOP=1 \
   -f - < db/pg_sklad_v4_1/migrate_revisions_stock.sql
 ```
 
+- **Доступ к контрагентам (2026-12-18).** В `create-*.sql` уже включены таблица
+  `НастройкиКонтрагентов` и CI-индексы (итого 28 таблиц, 60 индексов). Для
+  уже развёрнутой БД сначала выполнить read-only префлайт дублей, затем
+  идемпотентную миграцию:
+
+```bash
+docker exec -i x01-postgres psql -U postgres -d db_client1 -v ON_ERROR_STOP=1 \
+  -f - < db/pg_sklad_v4_1/preflight_counterparty_duplicates.sql
+docker exec -i x01-postgres psql -U postgres -d db_client1 -v ON_ERROR_STOP=1 \
+  -f - < db/pg_sklad_v4_1/migrate_counterparty_settings.sql
+docker exec -i x01-postgres psql -U postgres -d db_client1_hr -v ON_ERROR_STOP=1 \
+  -f - < db/pg_sklad_v1_hr/migrate_roles.sql
+```
+
+  `migrate_counterparty_settings.sql` создаёт singleton-таблицу
+  `НастройкиКонтрагентов` (`Id = 1`: `РазрешитьКлиентов`,
+  `РазрешитьПоставщиков`, по умолчанию **`true`**) и функциональные уникальные
+  индексы `UX_Клиент_Псевдоним_CI` / `UX_Поставщик_Название_CI` по
+  `lower(btrim(...))`. При исторических дублях миграция не падает: выводит
+  `NOTICE` и делает частичный индекс для новых записей (`Id > max(Id)`);
+  после ручного разбора дублей повторный запуск заменяет его полным.
+  `migrate_roles.sql` создаёт в `AspNetRoles` роли `Администратор` и
+  `Кладовщик`; учётные записи и назначение ролей (`AspNetUserRoles`) — отдельно,
+  пароли в git не кладём.
+
+  **Порядок выката доработки «контрагенты»:** бэкап обеих БД (§ 11) →
+  префлайт и `migrate_counterparty_settings.sql`, `migrate_roles.sql` →
+  сборка/деплой `SkladApi` и перезапуск `clientX-sklad-api` →
+  сборка/деплой `dist/admin` (`nx run skladX01_v0:build --skip-nx-cache`) →
+  smoke § 10 (переключатели, `403` кладовщику при выключенном флаге,
+  `409` на дубль, записи в `AuditLog`).
+
 ### 7.2 Роль приложения и права
 
 `deploy.sh`/`init-clients.sh` из `/mnt/developer/postgres-dev` — эталон, но **dev-скрипты не запускать на проде как есть**: они используют `docker-compose.yml`, `x01-postgres-dev` и имена `sklad_v4_1`/`sklad_v1_hr`. Либо скопировать и переопределить:
@@ -638,6 +670,10 @@ curl -s -m 600 -F file=@sample.wav \
 | `curl ':8081/api/stock?warehouseId=1'` | `200`, массив остатков (`складId`, `номенклатураId`, `код`, `название`, `единица`, `остаток`) |
 | `curl :8081/api/revisions` | `200`, исторические `REV-AUD-A0..A4` с `складId=1` |
 | Открыть `/revisions` и `/stock` в UI | страницы загружаются; «Печать ведомости» открывает `revision-sheet`; закрытый склад по дате даёт `400` с текстом `51015` |
+| `curl :8081/api/counterparties/permissions` без cookie | `401`; после входа админом — все права `true` |
+| Админ в `/admin/counterparties` | два переключателя сохраняются (`PUT .../settings`), пишутся в `AuditLog` |
+| Кладовщик: `POST /api/clients` / `POST /api/suppliers` | `201` при включённом флаге, `403` при выключенном; `PUT` — всегда `403` |
+| `POST` дубля контрагента (другой регистр/пробелы) | `409`, запись не создана |
 | `curl http://10.42.0.100/` | `200`, SSR-HTML |
 | `curl http://10.42.0.100/no-such-page` | `404` (не `200`) |
 | `curl http://10.42.0.100:8081/` | `200`, SPA |
@@ -793,6 +829,7 @@ Ops-агент контура `03_APP_STACK` при выкатке на `10.42.0
 ## 16. `[PLANNED]` Этап Identity (v1.1)
 
 - **Уже есть:** таблицы `AspNet*` и `__EFMigrationsHistory` в `db_clientX_hr` (10 таблиц, 8 FK, 22 индекса, 2 записи миграций); `SkladApi` использует `HRContext` + ASP.NET Identity.
+- **Сделано в рамках доработки контрагентов (2026-12-18):** минимальный cookie-вход ASP.NET Identity (`POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`), роли `Администратор`/`Кладовщик` (`db/pg_sklad_v1_hr/migrate_roles.sql`), для `/api/*` без HTML-редиректов (`401`/`403`); права на создание/редактирование контрагентов и настройки доступа. Полноценный SSO/OIDC — по-прежнему в плане v1.1.
 - **План:** вынести аутентификацию/SSO в отдельный сервис (или OIDC-провайдер), добавить маршруты в Caddy (`/auth/*` или поддомен), определить схему токенов/куки, миграцию пользователей.
 - **Не делать:** повторно создавать `db_clientX_hr` и Identity-таблицы; они уже есть.
 - **Предусловия:** TLS (куки/токены), решение по SSO, обновление `clientX.yml` и Caddy.
@@ -813,6 +850,9 @@ Ops-агент контура `03_APP_STACK` при выкатке на `10.42.0
 | 2026-12-15 | v1.0 (манифест) | Зафиксирован целевой состав PG + Whisper; аудит стенда; выявлены блокеры: HTTPS для голоса, пересборка артефактов, миграция, бэкап PG, `POSTGRES_PASSWORD`, `x01-net` external, `docker.internal` → `host.docker.internal` |
 | 2026-12-15 | v1.0 (решения) | Принято: TLS — два сценария (SSH-туннель на `localhost` для IP-теста; публичный домен + Let's Encrypt для продакшена); `WHISPER__TTL=600`; MS SQL после cutover — `docker stop` и резерв 7 дней (`.bak` + `mssql-data`); в этой итерации меняется только `DEPLOY_MANIFEST.md`, эксплуатационные файлы — в Known drift |
 | 2026-12-18 | v1.0 (ревизии) | Модуль «Ревизия и остатки» (вариант B): идемпотентная миграция `migrate_revisions_stock.sql` (склад в ревизии, `UETR`, `seq_НомерРевизии`, nullable контрагенты и CHECK `Type = 5`, индексы, триггеры закрытого периода `51015`/`51016`, `vw_ОстаткиПоСкладам`, backfill `REV-AUD-A0..A4` на склад 1); API `/api/revisions` и `/api/stock`; UI `skladX01_v0` (`/revisions`, `/revisions/:code`, `/stock`) и печать `revision-sheet`; тесты backend/frontend; документация обновлена |
+| 2026-12-18 | v1.0 (справка, `wsv3`) | Справка по операциям в `/help`: `7af6014` — поставщики и ссылки `/help#suppliers`; `958c3ee` — клиенты, сводка и ссылки `/help#clients` (ранее `7752c6e` — ревизии/остатки) |
+| 2026-12-18 | v1.0 (контрагенты, `SkladNew`) | `efaf1c1`: миграции `migrate_counterparty_settings.sql` (+ read-only `preflight_counterparty_duplicates.sql`) и `migrate_roles.sql`; `create-tables.sql`/`create-indexes.sql` (28 таблиц, 60 индексов); API: `POST/PUT /api/clients`, `POST/PUT /api/suppliers` (админ всегда, кладовщик — только `POST` по флагу, `PUT` только админ; `409` на дубли `lower(btrim(...))`), `GET/PUT /api/counterparties/settings`, `GET /api/counterparties/permissions`, `POST /api/auth/login|logout`, `GET /api/auth/me`; аудит `Create/Update`; тесты `CounterpartyEndpointTests`; README обновлены |
+| 2026-12-18 | v1.0 (контрагенты, `wsv3`) | `e1b5c6d`: страницы `/login`, `/admin/counterparties` (два переключателя «Разрешить кладовщику создавать поставщиков/клиентов»), кнопки «Новый клиент»/«Новый поставщик» и модальные формы, «Редактировать» в карточках только админу, скрытие кнопок по `/api/counterparties/permissions`, обработка `400/401/403/409`, тесты и README; справка `/help` обновлена |
 | — | v1.0 (переход) | Ожидает выполнения § 9; после приёмки обновить статус и § 2 |
 | — | v1.1 | `[PLANNED]` Identity |
 | — | v1.2 | `[PLANNED]` Mail |
