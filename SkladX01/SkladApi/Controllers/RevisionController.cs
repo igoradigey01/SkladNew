@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Npgsql;
 using SkladApi.Dtos;
@@ -8,6 +9,7 @@ namespace SkladApi.Controllers;
 
 [ApiController]
 [Route("api/revisions")]
+[Authorize(Roles = AppRoles.AdminOrStorekeeper)]
 public class RevisionController : ControllerBase
 {
     private const int MaxCommentLength = 1000;
@@ -30,6 +32,11 @@ public class RevisionController : ControllerBase
         [FromQuery] int? status = null,
         CancellationToken cancellationToken = default)
     {
+        if (StaffAuthorizationError() is { } authError)
+        {
+            return authError;
+        }
+
         if (warehouseId is <= 0)
         {
             return BadRequest(new { error = "Некорректный идентификатор склада." });
@@ -58,6 +65,11 @@ public class RevisionController : ControllerBase
         string code,
         CancellationToken cancellationToken)
     {
+        if (StaffAuthorizationError() is { } authError)
+        {
+            return authError;
+        }
+
         try
         {
             var revision = await _revisions.GetByCodeAsync(code, cancellationToken);
@@ -74,6 +86,11 @@ public class RevisionController : ControllerBase
         [FromBody] CreateRevisionsRequest? request,
         CancellationToken cancellationToken)
     {
+        if (StaffAuthorizationError() is { } authError)
+        {
+            return authError;
+        }
+
         if (request?.WarehouseIds is not { Count: > 0 })
         {
             return BadRequest(new { error = "Укажите хотя бы один склад." });
@@ -139,6 +156,11 @@ public class RevisionController : ControllerBase
         [FromBody] CreateRevisionLineRequest? request,
         CancellationToken cancellationToken)
     {
+        if (StaffAuthorizationError() is { } authError)
+        {
+            return authError;
+        }
+
         if (request is null || request.НоменклатураId <= 0)
         {
             return BadRequest(new { error = "Укажите номенклатуру." });
@@ -193,6 +215,11 @@ public class RevisionController : ControllerBase
         [FromBody] UpdateRevisionLineRequest? request,
         CancellationToken cancellationToken)
     {
+        if (StaffAuthorizationError() is { } authError)
+        {
+            return authError;
+        }
+
         if (request?.ActualValue is null)
         {
             return BadRequest(new { error = "Укажите фактическое количество." });
@@ -243,6 +270,11 @@ public class RevisionController : ControllerBase
         int lineId,
         CancellationToken cancellationToken)
     {
+        if (StaffAuthorizationError() is { } authError)
+        {
+            return authError;
+        }
+
         try
         {
             var status = await _revisions.DeleteLineAsync(code, lineId, cancellationToken);
@@ -271,6 +303,11 @@ public class RevisionController : ControllerBase
         string code,
         CancellationToken cancellationToken)
     {
+        if (StaffAuthorizationError() is { } authError)
+        {
+            return authError;
+        }
+
         try
         {
             var result = await _revisions.RefreshAsync(code, cancellationToken);
@@ -294,10 +331,16 @@ public class RevisionController : ControllerBase
     }
 
     [HttpPost("{code}/complete")]
+    [Authorize(Roles = AppRoles.Admin)]
     public async Task<ActionResult<CompleteRevisionResultDto>> Complete(
         string code,
         CancellationToken cancellationToken)
     {
+        if (AdminAuthorizationError() is { } authError)
+        {
+            return authError;
+        }
+
         try
         {
             var result = await _revisions.CompleteAsync(code, cancellationToken);
@@ -323,6 +366,43 @@ public class RevisionController : ControllerBase
         {
             return MapPostgresError(exception);
         }
+    }
+
+    private ActionResult? StaffAuthorizationError()
+    {
+        if (User?.Identity?.IsAuthenticated != true)
+        {
+            return Unauthorized(new { error = "Требуется вход." });
+        }
+
+        if (!User.IsInRole(AppRoles.Admin) && !User.IsInRole(AppRoles.Storekeeper))
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { error = "Доступно только администратору и кладовщику." });
+        }
+
+        return null;
+    }
+
+    private ActionResult? AdminAuthorizationError()
+    {
+        if (User?.Identity?.IsAuthenticated != true)
+        {
+            return Unauthorized(new { error = "Требуется вход." });
+        }
+
+        if (!User.IsInRole(AppRoles.Admin))
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new
+                {
+                    error = "Завершение ревизии и закрытие периода доступно только администратору.",
+                });
+        }
+
+        return null;
     }
 
     private static string? NormalizeComment(string? comment)

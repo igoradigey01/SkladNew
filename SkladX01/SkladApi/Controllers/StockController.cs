@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Npgsql;
 using SkladApi.Dtos;
@@ -8,6 +9,7 @@ namespace SkladApi.Controllers;
 
 [ApiController]
 [Route("api/stock")]
+[Authorize(Roles = AppRoles.AdminOrStorekeeper)]
 public class StockController : ControllerBase
 {
     private readonly IStockRepository _stock;
@@ -24,6 +26,18 @@ public class StockController : ControllerBase
         [FromQuery] bool includeZero = false,
         CancellationToken cancellationToken = default)
     {
+        if (User?.Identity?.IsAuthenticated != true)
+        {
+            return Unauthorized(new { error = "Требуется вход." });
+        }
+
+        if (!User.IsInRole(AppRoles.Admin) && !User.IsInRole(AppRoles.Storekeeper))
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { error = "Доступно только администратору и кладовщику." });
+        }
+
         if (warehouseId <= 0)
         {
             return BadRequest(new { error = "Некорректный идентификатор склада." });
