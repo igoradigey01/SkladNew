@@ -208,6 +208,25 @@ CREATE INDEX IF NOT EXISTS "IX_Ревизия_Период"
 CREATE INDEX IF NOT EXISTS "IX_Ревизия_Статус"
     ON "public"."Ревизия" ("Status", "Type");
 
+CREATE UNIQUE INDEX IF NOT EXISTS "UX_Приход_Ревизия"
+    ON "public"."Приход" ("UETR", "НоменклатураId")
+    WHERE "Type" = 5;
+
+CREATE UNIQUE INDEX IF NOT EXISTS "UX_Расход_Ревизия"
+    ON "public"."Расход" ("UETR", "НоменклатураId")
+    WHERE "Type" = 5;
+
+CREATE UNIQUE INDEX IF NOT EXISTS "UX_Расхождение_РевизияНом"
+    ON "public"."Расхождение" ("КодРевизии", "НоменклатураId")
+    WHERE "НоменклатураId" IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS "IX_Ревизия_ЗакрытыйПериод"
+    ON "public"."Ревизия" ("СкладId", "DateEnd" DESC)
+    WHERE "Status" = 3;
+
+CREATE INDEX IF NOT EXISTS "IX_Ревизия_СкладСтатус"
+    ON "public"."Ревизия" ("СкладId", "Status", "DateEnd" DESC);
+
 /* ---------------------------------------------------------------------------
    Сделки
    ------------------------------------------------------------------------- */

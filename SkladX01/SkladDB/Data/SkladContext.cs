@@ -158,6 +158,17 @@ public class SkladContext : DbContext
             entity.Property(e => e.DateStart).HasColumnType("date");
             entity.Property(e => e.DateEnd).HasColumnType("date");
             entity.Property(e => e.DateCreated).HasColumnType("timestamptz").HasDefaultValueSql("now()");
+            entity.Property(e => e.UETR).HasDefaultValueSql("gen_random_uuid()");
+            entity.Property(e => e.Comment).HasMaxLength(1000);
+            entity.HasIndex(e => e.UETR).IsUnique();
+            entity.HasOne(e => e.Склад)
+                .WithMany()
+                .HasForeignKey(e => e.СкладId)
+                .OnDelete(DeleteBehavior.NoAction);
+            entity.HasMany(e => e.Расхождения)
+                .WithOne()
+                .HasForeignKey(e => e.КодРевизии)
+                .OnDelete(DeleteBehavior.Cascade);
             ConfigureAudit(entity);
         });
 

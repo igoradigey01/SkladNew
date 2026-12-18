@@ -419,10 +419,15 @@ docker exec -i x01-postgres psql -U postgres -d db_client1_hr -v ON_ERROR_STOP=1
 ```
 
 - `create-database.sql` идемпотентен, по умолчанию создаёт `db_client1` / `db_client1_hr` (имя переопределяется `-v db_name`).
-- `create-tables.sql` основной базы рассчитан на **чистую** базу (без `IF NOT EXISTS`); повторно не запускать на непустой схеме.
+- `create-tables.sql` основной базы рассчитан на **чистую** базу (без `IF NOT EXISTS`); повторно не запускать на непустой схеме. Изменения модуля ревизий и остатков уже включены в `create-*.sql` (чистая база).
 - `CREATE EXTENSION vector` требует суперпользователя — выполняется здесь под `postgres`.
 - Схема — `public`, не `dbo`.
-- `db/pg_sklad_v4_1/README.md` содержит устаревшую фразу «C#-запросы остаются T-SQL» — фактически порт уже сделан (см. § 15).
+- **Уже развёрнутая БД** (dev `sklad_v4_1` или ранее созданный `db_client1`): применить идемпотентную миграцию `migrate_revisions_stock.sql` — колонки `Ревизия.СкладId/UETR/Comment`, `seq_НомерРевизии`, nullable `Приход.ПоставщикId` / `Расход.КлиентId` с CHECK `Type = 5`, индексы, триггеры закрытого периода `51015`/`51016`, `vw_ОстаткиПоСкладам`, backfill исторических `REV-AUD-A0..A4` на склад 1:
+
+```bash
+docker exec -i x01-postgres psql -U postgres -d db_client1 -v ON_ERROR_STOP=1 \
+  -f - < db/pg_sklad_v4_1/migrate_revisions_stock.sql
+```
 
 ### 7.2 Роль приложения и права
 
@@ -455,6 +460,8 @@ ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
 ```
 
 Повторить для `db_client1_hr`. `CREATE` на схеме не обязателен для рантайма (`Database.Migrate()` в коде нет), но `init-clients.sh` его выдаёт — не расширять без необходимости.
+
+Новая последовательность `seq_НомерРевизии` покрывается `GRANT USAGE, SELECT ON ALL SEQUENCES`; триггерные функции ревизий (`TF_Движение_ЗакрытыйПериод`, `TF_Ревизия_Удаление`) — `GRANT EXECUTE ON ALL FUNCTIONS`.
 
 ### 7.3 Миграция данных MS SQL → PG
 
@@ -530,7 +537,8 @@ GROUP BY 1 HAVING count(*) > 1;
 - **`sa` отключён** — не использовать `MSSQL_SA_PASSWORD` для миграции; `srv_admin`/`app_client1`.
 - **Коллация `C.utf8`** — регистрозависима, в отличие от `Cyrillic_General_CI_AS`. Поиск в приложении уже использует `ILIKE`/`lower()`; уникальность текстовых полей — проверить (§ 7.4).
 - **Часовой пояс.** `DATETIME` переводится в UTC; отображение — по `TZ` контейнера. Не смешивать локальное и UTC в отчётах.
-- **Последовательности.** После миграции проверить `setval` для `seq_НомерСделки`, `seq_НомерСделкиПоставщика` и identity; иначе новые номера начнутся с 1.
+- **Последовательности.** После миграции проверить `setval` для `seq_НомерСделки`, `seq_НомерСделкиПоставщика`, `seq_НомерРевизии` и identity; иначе новые номера начнутся с 1.
+- **Закрытый период ревизий.** После `migrate_revisions_stock.sql` исторические `REV-AUD-A*` (`Status = 3`) закрывают склад 1 по `2024-01-20`: любые INSERT/UPDATE/DELETE по `Приход`/`Расход` склада 1 с датой (UTC) ≤ `2024-01-20` отклоняются триггером (`51015` → API `400`). Новые завершённые ревизии закрывают свой склад по `DateEnd`. Для служебной правки/удаления старых движений триггеры отключаются только в транзакции под суперпользователем; удаление завершённой ревизии с проводками `Type = 5` блокирует `TR_Ревизия_Удаление` (`51016`).
 - **`__EFMigrationsHistory`.** DDL вставляет 2 строки; миграция должна оставить их согласованными с `AspNet*`.
 - **Векторы.** Если в источнике есть пустые/битые `VARBINARY`, `verify` покажет; при необходимости — backfill эмбеддингов через `bge-m3`.
 
@@ -595,8 +603,8 @@ docker build -f build/images/shop-ssr/Dockerfile  -t x01-shop-ssr:$TAG  -t x01-s
 3. **Архив данных MS SQL.** `mssql-data` (308 МБ) — в `/mnt/data/x01-platform/backups/mssql-<дата>.tar.gz` или оставить bind до приёмки.
 4. **Хост.** `docker network create x01-net` (если нет), создать каталоги, `chown 999:999 pg-data`, `chown 1654:1654 storage/clientX`, добавить `POSTGRES_PASSWORD` в `.env`, `docker system prune -f`, `docker pull` с digest.
 5. **Base.** Добавить `postgres` и `whisper` в `docker-compose.base.yml` (mssql пока оставить), `docker compose --env-file .env -f docker-compose.base.yml up -d postgres whisper`; дождаться `healthy`.
-6. **DDL.** Скопировать `db/` и `migrate/`; выполнить § 7.1; создать роль и права § 7.2.
-7. **Миграция.** Выполнить § 7.3; `verify_migration.py` § 7.4; проверить последовательности и дубли.
+6. **DDL.** Скопировать `db/` и `migrate/`; выполнить § 7.1; создать роль и права § 7.2. Для уже существующей базы (не чистый cutover) дополнительно применить `migrate_revisions_stock.sql`.
+7. **Миграция.** Выполнить § 7.3; `verify_migration.py` § 7.4; проверить последовательности (включая `seq_НомерРевизии`) и дубли.
 8. **Артефакты.** Пересобрать backend/frontend § 8; прогнать гейт `find`; `rsync` на сервер.
 9. **Образы.** Собрать с `${IMAGE_TAG}`; обновить `clients/client1.yml` (Npgsql-строки, `Whisper__*`, `IMAGE_TAG`); `docker compose --env-file .env -f clients/client1.yml up -d`.
 10. **Smoke** § 10; убедиться, что `/api/health` показывает PostgreSQL и `whisper.available=true`.
@@ -627,6 +635,9 @@ curl -s -m 600 -F file=@sample.wav \
 | `docker ps` | `x01-postgres`, `x01-whisper` — `healthy`; клиентские — `healthy` |
 | `curl :8081/api/health` | `db` содержит `PostgreSQL`, `whisper.configured=true`, `whisper.available=true` |
 | `curl :8081/api/llm/status` | `local.available=true`, `state=local`, модель `gemma4:e4b` |
+| `curl ':8081/api/stock?warehouseId=1'` | `200`, массив остатков (`складId`, `номенклатураId`, `код`, `название`, `единица`, `остаток`) |
+| `curl :8081/api/revisions` | `200`, исторические `REV-AUD-A0..A4` с `складId=1` |
+| Открыть `/revisions` и `/stock` в UI | страницы загружаются; «Печать ведомости» открывает `revision-sheet`; закрытый склад по дате даёт `400` с текстом `51015` |
 | `curl http://10.42.0.100/` | `200`, SSR-HTML |
 | `curl http://10.42.0.100/no-such-page` | `404` (не `200`) |
 | `curl http://10.42.0.100:8081/` | `200`, SPA |
@@ -772,7 +783,6 @@ Ops-агент контура `03_APP_STACK` при выкатке на `10.42.0
 | `_hubx01/templates/client.caddy.template.*` | проверить маршруты/порты, IP-режим |
 | `_hubx01/ADD_CLIENT_SKILL.md` | создание БД/логинов/бэкапов MS SQL (`DENY VIEW ANY DATABASE`, `srv_backup`) |
 | `SkladNew/docs/help/deploy.md` | `Models/ggml-base.bin`, `Whisper:ModelPath` |
-| `SkladNew/db/pg_sklad_v4_1/README.md` | фраза «C#-запросы остаются T-SQL» — уже неверна |
 | `SkladNew/SkladX01/README.md` | обновлён (PG + Whisper), проверить ссылки на MS SQL |
 | `dist/sklad` | пустой leftover — удалить |
 | `build/apps/*/appsettings.example.json` | не должен попадать в runtime-образ |
@@ -802,6 +812,7 @@ Ops-агент контура `03_APP_STACK` при выкатке на `10.42.0
 | 2026-12-13 | v0.9 | Первичный стенд на MS SQL: Caddy, `x01-mssql`, три контейнера client1, бэкап, cron |
 | 2026-12-15 | v1.0 (манифест) | Зафиксирован целевой состав PG + Whisper; аудит стенда; выявлены блокеры: HTTPS для голоса, пересборка артефактов, миграция, бэкап PG, `POSTGRES_PASSWORD`, `x01-net` external, `docker.internal` → `host.docker.internal` |
 | 2026-12-15 | v1.0 (решения) | Принято: TLS — два сценария (SSH-туннель на `localhost` для IP-теста; публичный домен + Let's Encrypt для продакшена); `WHISPER__TTL=600`; MS SQL после cutover — `docker stop` и резерв 7 дней (`.bak` + `mssql-data`); в этой итерации меняется только `DEPLOY_MANIFEST.md`, эксплуатационные файлы — в Known drift |
+| 2026-12-18 | v1.0 (ревизии) | Модуль «Ревизия и остатки» (вариант B): идемпотентная миграция `migrate_revisions_stock.sql` (склад в ревизии, `UETR`, `seq_НомерРевизии`, nullable контрагенты и CHECK `Type = 5`, индексы, триггеры закрытого периода `51015`/`51016`, `vw_ОстаткиПоСкладам`, backfill `REV-AUD-A0..A4` на склад 1); API `/api/revisions` и `/api/stock`; UI `skladX01_v0` (`/revisions`, `/revisions/:code`, `/stock`) и печать `revision-sheet`; тесты backend/frontend; документация обновлена |
 | — | v1.0 (переход) | Ожидает выполнения § 9; после приёмки обновить статус и § 2 |
 | — | v1.1 | `[PLANNED]` Identity |
 | — | v1.2 | `[PLANNED]` Mail |

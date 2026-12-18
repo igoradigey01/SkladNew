@@ -52,6 +52,8 @@ builder.Services.AddScoped<IСделкаПоставщикаRepository, Сдел
 builder.Services.AddScoped<IПолученныйТоварRepository, ПолученныйТоварRepository>();
 builder.Services.AddScoped<IОтданныеДеньгиRepository, ОтданныеДеньгиRepository>();
 builder.Services.AddScoped<IСкладRepository, СкладRepository>();
+builder.Services.AddScoped<IRevisionRepository, RevisionRepository>();
+builder.Services.AddScoped<IStockRepository, StockRepository>();
 builder.Services.AddScoped<IClientVoiceSearchService, ClientVoiceSearchService>();
 builder.Services.Configure<DeepSeekSettings>(
     builder.Configuration.GetSection(DeepSeekSettings.SectionName));

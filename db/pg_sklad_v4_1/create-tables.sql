@@ -30,6 +30,9 @@ CREATE SEQUENCE IF NOT EXISTS "public"."seq_НомерСделки"
 CREATE SEQUENCE IF NOT EXISTS "public"."seq_НомерСделкиПоставщика"
     AS integer START WITH 1 INCREMENT BY 1;
 
+CREATE SEQUENCE IF NOT EXISTS "public"."seq_НомерРевизии"
+    AS integer START WITH 1 INCREMENT BY 1;
+
 /* ===========================================================================
    СПРАВОЧНИКИ
    ========================================================================== */
@@ -366,7 +369,7 @@ CREATE TABLE "public"."Приход"
     "UETR"               uuid NOT NULL,
     "Date"               timestamptz NOT NULL,
     "Type"               integer NOT NULL,
-    "ПоставщикId"        integer NOT NULL,
+    "ПоставщикId"        integer NULL,
     "НоменклатураId"     integer NOT NULL,
     "СкладId"            integer NOT NULL,
     "Quantity"           numeric(18,3) NOT NULL,
@@ -394,7 +397,11 @@ CREATE TABLE "public"."Приход"
         REFERENCES "public"."Склад" ("Id")
         ON UPDATE CASCADE ON DELETE NO ACTION,
     CONSTRAINT "CK_Приход_Quantity" CHECK ("Quantity" <> 0),
-    CONSTRAINT "CK_Приход_Price" CHECK ("Price" >= 0)
+    CONSTRAINT "CK_Приход_Price" CHECK ("Price" >= 0),
+    CONSTRAINT "CK_Приход_Type5" CHECK (
+        ("Type" = 5 AND "ПоставщикId" IS NULL AND "КодСделкиПоставщика" IS NULL
+         AND "Price" = 0 AND "Sum" = 0)
+     OR ("Type" <> 5 AND "ПоставщикId" IS NOT NULL))
 );
 
 CREATE TABLE "public"."Расход"
@@ -403,7 +410,7 @@ CREATE TABLE "public"."Расход"
     "UETR"           uuid NOT NULL,
     "Date"           timestamptz NOT NULL,
     "Type"           integer NOT NULL,
-    "КлиентId"       integer NOT NULL,
+    "КлиентId"       integer NULL,
     "НакладнаяId"    integer NULL,
     "НоменклатураId" integer NOT NULL,
     "СкладId"        integer NOT NULL,
@@ -431,7 +438,11 @@ CREATE TABLE "public"."Расход"
         REFERENCES "public"."Склад" ("Id")
         ON UPDATE CASCADE ON DELETE NO ACTION,
     CONSTRAINT "CK_Расход_Quantity" CHECK ("Quantity" <> 0),
-    CONSTRAINT "CK_Расход_Price" CHECK ("Price" >= 0)
+    CONSTRAINT "CK_Расход_Price" CHECK ("Price" >= 0),
+    CONSTRAINT "CK_Расход_Type5" CHECK (
+        ("Type" = 5 AND "КлиентId" IS NULL AND "НакладнаяId" IS NULL
+         AND "Price" = 0 AND "Sum" = 0)
+     OR ("Type" <> 5 AND "КлиентId" IS NOT NULL))
 );
 
 CREATE TABLE "public"."Деньги"
@@ -481,6 +492,9 @@ CREATE TABLE "public"."Ревизия"
     "DateStart"     date NOT NULL,
     "DateEnd"       date NOT NULL,
     "Status"        integer NOT NULL,
+    "СкладId"       integer NOT NULL,
+    "UETR"          uuid NOT NULL CONSTRAINT "DF_Ревизия_UETR" DEFAULT gen_random_uuid(),
+    "Comment"       varchar(1000) NULL,
     "DateCreated"   timestamptz NOT NULL CONSTRAINT "DF_Ревизия_DateCreated" DEFAULT now(),
     "СоздалId"      varchar(450) NULL,
     "ИзменилId"     varchar(450) NULL,
@@ -488,6 +502,10 @@ CREATE TABLE "public"."Ревизия"
     "ДатаИзменения" timestamptz NULL,
 
     CONSTRAINT "PK_Ревизия" PRIMARY KEY ("Code"),
+    CONSTRAINT "FK_Ревизия_Склад" FOREIGN KEY ("СкладId")
+        REFERENCES "public"."Склад" ("Id")
+        ON UPDATE CASCADE ON DELETE NO ACTION,
+    CONSTRAINT "UQ_Ревизия_UETR" UNIQUE ("UETR"),
     CONSTRAINT "CK_Ревизия_Период" CHECK ("DateEnd" >= "DateStart")
 );
 

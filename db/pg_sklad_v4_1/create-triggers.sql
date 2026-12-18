@@ -308,3 +308,112 @@ CREATE OR REPLACE TRIGGER "TR_Приход_Проверка"
     AFTER INSERT OR UPDATE ON "public"."Приход"
     FOR EACH ROW
     EXECUTE FUNCTION "public"."TF_Приход_Проверка"();
+
+
+/* ===========================================================================
+   5. ЗАКРЫТЫЙ ПЕРИОД РЕВИЗИИ
+
+   Нельзя менять Приход/Расход по складу с датой <= DateEnd завершённой
+   ревизии (Status = 3). Системные проводки незавершённой ревизии
+   (Type = 5, UETR ревизии того же склада) пропускаются: их вставляет
+   проведение ревизии, пока она ещё в работе.
+   ========================================================================== */
+CREATE OR REPLACE FUNCTION "public"."TF_Движение_ЗакрытыйПериод"()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_row       jsonb;
+    v_rows      jsonb;
+    v_склад_id  integer;
+    v_дата      date;
+    v_тип       integer;
+    v_uetr      uuid;
+    v_code      text;
+    v_date_end  date;
+    v_склад     text;
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        v_rows := jsonb_build_array(to_jsonb(NEW));
+    ELSIF TG_OP = 'DELETE' THEN
+        v_rows := jsonb_build_array(to_jsonb(OLD));
+    ELSE
+        v_rows := jsonb_build_array(to_jsonb(OLD), to_jsonb(NEW));
+    END IF;
+
+    FOR v_row IN SELECT value FROM jsonb_array_elements(v_rows)
+    LOOP
+        IF v_row IS NULL THEN
+            CONTINUE;
+        END IF;
+
+        v_склад_id := (v_row->>'СкладId')::integer;
+        v_дата := ((v_row->>'Date')::timestamptz AT TIME ZONE 'UTC')::date;
+        v_тип := (v_row->>'Type')::integer;
+        v_uetr := (v_row->>'UETR')::uuid;
+
+        -- Проводки ещё не завершённой собственной ревизии разрешены.
+        IF v_тип = 5 AND EXISTS (
+            SELECT 1 FROM "public"."Ревизия" AS r
+            WHERE r."UETR" = v_uetr
+              AND r."СкладId" = v_склад_id
+              AND r."Status" IN (1, 2))
+        THEN
+            CONTINUE;
+        END IF;
+
+        SELECT r."Code", r."DateEnd", s."Название"
+          INTO v_code, v_date_end, v_склад
+        FROM "public"."Ревизия" AS r
+        INNER JOIN "public"."Склад" AS s ON s."Id" = r."СкладId"
+        WHERE r."СкладId" = v_склад_id
+          AND r."Status" = 3
+          AND v_дата <= r."DateEnd"
+        ORDER BY r."DateEnd" DESC
+        LIMIT 1;
+
+        IF FOUND THEN
+            RAISE EXCEPTION '51015: Склад «%» закрыт ревизией % по дату %',
+                v_склад, v_code, to_char(v_date_end, 'YYYY-MM-DD')
+                USING ERRCODE = 'P0001';
+        END IF;
+    END LOOP;
+
+    RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
+END;
+$$;
+
+CREATE OR REPLACE TRIGGER "TR_Приход_ЗакрытыйПериод"
+    BEFORE INSERT OR UPDATE OR DELETE ON "public"."Приход"
+    FOR EACH ROW
+    EXECUTE FUNCTION "public"."TF_Движение_ЗакрытыйПериод"();
+
+CREATE OR REPLACE TRIGGER "TR_Расход_ЗакрытыйПериод"
+    BEFORE INSERT OR UPDATE OR DELETE ON "public"."Расход"
+    FOR EACH ROW
+    EXECUTE FUNCTION "public"."TF_Движение_ЗакрытыйПериод"();
+
+/* Завершённую ревизию с системными проводками удалить нельзя. */
+CREATE OR REPLACE FUNCTION "public"."TF_Ревизия_Удаление"()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF OLD."Status" = 3 AND (
+        EXISTS (SELECT 1 FROM "public"."Приход" AS p
+                WHERE p."Type" = 5 AND p."UETR" = OLD."UETR")
+        OR EXISTS (SELECT 1 FROM "public"."Расход" AS r
+                   WHERE r."Type" = 5 AND r."UETR" = OLD."UETR"))
+    THEN
+        RAISE EXCEPTION '51016: Нельзя удалить завершённую ревизию % с проводками', OLD."Code"
+            USING ERRCODE = 'P0001';
+    END IF;
+
+    RETURN OLD;
+END;
+$$;
+
+CREATE OR REPLACE TRIGGER "TR_Ревизия_Удаление"
+    BEFORE DELETE ON "public"."Ревизия"
+    FOR EACH ROW
+    EXECUTE FUNCTION "public"."TF_Ревизия_Удаление"();
