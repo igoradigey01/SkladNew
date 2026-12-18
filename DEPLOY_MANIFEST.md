@@ -337,6 +337,12 @@ whisper:
 | `SRV_BACKUP_PASSWORD` | `srv_backup` MS SQL | есть, архив после v1.0 |
 | `CADDY_SITE` | адрес сайта (сейчас `10.42.0.100`) | обновить при домене |
 | `DEEPSEEK_API_KEY` | облачный fallback (сейчас пуст, `DeepSeek:Enabled=false`) | опционально |
+| `SEED_ADMIN_USERNAME` | логин первого администратора при старте (по умолчанию `admin`) | опционально; только на первый запуск |
+| `SEED_ADMIN_PASSWORD` | пароль первого администратора (по умолчанию `admin`); **только в `.env`**, после первого входа сменить/удалить | опционально; секрет |
+| `SEED_ADMIN_EMAIL` | email первого администратора | опционально |
+| `SEED_MANAGER_USERNAME` | логин первого кладовщика (по умолчанию `manager`) | опционально |
+| `SEED_MANAGER_PASSWORD` | пароль первого кладовщика (по умолчанию `manager`); **только в `.env`**, после первого входа сменить/удалить | опционально; секрет |
+| `SEED_MANAGER_EMAIL` | email первого кладовщика | опционально |
 | `IMAGE_TAG` | тег собираемых образов | рекомендуется добавить |
 
 Правила:
@@ -365,6 +371,12 @@ whisper:
 | `Embedding__Model` | sklad-api | `bge-m3` |
 | `Embedding__Dimensions` | sklad-api | `1024` |
 | `DeepSeek__Enabled` | sklad-api | `false` |
+| `SEED_ADMIN_USERNAME` | sklad-api | `${SEED_ADMIN_USERNAME}` (опционально; по умолчанию `admin`) |
+| `SEED_ADMIN_PASSWORD` | sklad-api | `${SEED_ADMIN_PASSWORD}` (опционально, только секрет; по умолчанию `admin` — **сменить на проде**) |
+| `SEED_ADMIN_EMAIL` | sklad-api | `${SEED_ADMIN_EMAIL}` (опционально) |
+| `SEED_MANAGER_USERNAME` | sklad-api | `${SEED_MANAGER_USERNAME}` (опционально; по умолчанию `manager`) |
+| `SEED_MANAGER_PASSWORD` | sklad-api | `${SEED_MANAGER_PASSWORD}` (опционально, только секрет; по умолчанию `manager` — **сменить на проде**) |
+| `SEED_MANAGER_EMAIL` | sklad-api | `${SEED_MANAGER_EMAIL}` (опционально) |
 | `Media__StoragePath` | sklad-api, shop-api | `/app/storage` |
 | `DOTNET_GCHeapHardLimit` | sklad-api, shop-api | `0x10000000` |
 | `PORT` | shop-ssr | `4000` |
@@ -453,6 +465,13 @@ docker exec -i x01-postgres psql -U postgres -d db_client1_hr -v ON_ERROR_STOP=1
   `migrate_roles.sql` создаёт в `AspNetRoles` роли `Администратор` и
   `Кладовщик`; учётные записи и назначение ролей (`AspNetUserRoles`) — отдельно,
   пароли в git не кладём.
+  **Замечание (2026-12-18):** при старте `SkladApi` `IdentitySeedService`
+  идемпотентно проверяет роли и создаёт учётные записи по умолчанию
+  `admin`/`admin` и `manager`/`manager`, если нет пользователей с
+  соответствующей ролью (переопределение — `SEED_ADMIN_*` / `SEED_MANAGER_*`).
+  Новых DDL-миграций нет: `Сотрудник` для новых учёток создаётся приложением
+  автоматически. Парольная политика Identity: минимум 4 символа (остальные
+  требования отключены).
 
   **Порядок выката доработки «контрагенты»:** бэкап обеих БД (§ 11) →
   префлайт и `migrate_counterparty_settings.sql`, `migrate_roles.sql` →
@@ -674,6 +693,10 @@ curl -s -m 600 -F file=@sample.wav \
 | Админ в `/admin/counterparties` | два переключателя сохраняются (`PUT .../settings`), пишутся в `AuditLog` |
 | Кладовщик: `POST /api/clients` / `POST /api/suppliers` | `201` при включённом флаге, `403` при выключенном; `PUT` — всегда `403` |
 | `POST` дубля контрагента (другой регистр/пробелы) | `409`, запись не создана |
+| Первый старт API без пользователей | созданы роли и `admin`/`admin`, `manager`/`manager` (или из `SEED_*`), вход под ними `200`; повторный рестарт — дублей и перезаписи паролей нет |
+| `GET :8081/api/users` админом / кладовщиком | `200` со списком и ролями / `403` |
+| `/admin/users`: создание, роль, пароль, блокировка | `POST /api/users` `201`; `PUT .../role` и `.../status`, `POST .../reset-password` `200`; запреты себя/последнего админа `400`; операции в `AuditLog` (`EntityType=User`) |
+| Безопасность prod | **сменить дефолтные пароли `admin`/`manager`** через `/admin/users` или задать свои `SEED_*`; после первого входа убрать `SEED_ADMIN_PASSWORD`/`SEED_MANAGER_PASSWORD` из окружения |
 | `curl http://10.42.0.100/` | `200`, SSR-HTML |
 | `curl http://10.42.0.100/no-such-page` | `404` (не `200`) |
 | `curl http://10.42.0.100:8081/` | `200`, SPA |
@@ -796,6 +819,7 @@ docker compose --env-file .env -f clients/client1.yml up -d
 |---|---|
 | Ollama `0.0.0.0:11434` без аутентификации | ограничить firewall: разрешить `127.0.0.1` и `172.18.0.0/16` (docker bridge), закрыть LAN/WAN |
 | Админка `:8081` по HTTP | перевести на HTTPS (поддомен) и закрыть 8081 снаружи; пароли не должны ходить открытым текстом |
+| Дефолтные `admin`/`admin`, `manager`/`manager` | **обязательно сменить на проде** после первого входа (или задать свои `SEED_ADMIN_*`/`SEED_MANAGER_*`); не оставлять дефолтные пароли |
 | Swagger включён в Production | отключить/закрыть (`UseSwagger` под `IsDevelopment`) |
 | `ShopApi` CORS `AllowAnyOrigin` | ограничить доменом витрины, если появятся чувствительные методы |
 | MS SQL `1433` | уже только `127.0.0.1`; после декоммиссии закрыть |
@@ -830,6 +854,7 @@ Ops-агент контура `03_APP_STACK` при выкатке на `10.42.0
 
 - **Уже есть:** таблицы `AspNet*` и `__EFMigrationsHistory` в `db_clientX_hr` (10 таблиц, 8 FK, 22 индекса, 2 записи миграций); `SkladApi` использует `HRContext` + ASP.NET Identity.
 - **Сделано в рамках доработки контрагентов (2026-12-18):** минимальный cookie-вход ASP.NET Identity (`POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`), роли `Администратор`/`Кладовщик` (`db/pg_sklad_v1_hr/migrate_roles.sql`), для `/api/*` без HTML-редиректов (`401`/`403`); права на создание/редактирование контрагентов и настройки доступа. Полноценный SSO/OIDC — по-прежнему в плане v1.1.
+- **Сделано в доработке пользователей (2026-12-18):** `IdentitySeedService` при старте создаёт роли и учётные записи по умолчанию `admin`/`admin`, `manager`/`manager` (переопределение `SEED_ADMIN_*`/`SEED_MANAGER_*`, идемпотентно, без перезаписи паролей), парольная политика `RequiredLength=4`; `UsersController` (`[Authorize(Roles="Администратор")]`): `GET/POST /api/users`, `PUT /api/users/{id}/role`, `POST /api/users/{id}/reset-password`, `PUT /api/users/{id}/status`, запреты снятия роли с себя/последнего админа и самоблокировки (`400`), аудит `EntityType=User`; UI `/admin/users` (таблица, создание, сброс пароля, переключатели роли/статуса) и справка `/help#users`.
 - **План:** вынести аутентификацию/SSO в отдельный сервис (или OIDC-провайдер), добавить маршруты в Caddy (`/auth/*` или поддомен), определить схему токенов/куки, миграцию пользователей.
 - **Не делать:** повторно создавать `db_clientX_hr` и Identity-таблицы; они уже есть.
 - **Предусловия:** TLS (куки/токены), решение по SSO, обновление `clientX.yml` и Caddy.
@@ -853,6 +878,8 @@ Ops-агент контура `03_APP_STACK` при выкатке на `10.42.0
 | 2026-12-18 | v1.0 (справка, `wsv3`) | Справка по операциям в `/help`: `7af6014` — поставщики и ссылки `/help#suppliers`; `958c3ee` — клиенты, сводка и ссылки `/help#clients` (ранее `7752c6e` — ревизии/остатки) |
 | 2026-12-18 | v1.0 (контрагенты, `SkladNew`) | `efaf1c1`: миграции `migrate_counterparty_settings.sql` (+ read-only `preflight_counterparty_duplicates.sql`) и `migrate_roles.sql`; `create-tables.sql`/`create-indexes.sql` (28 таблиц, 60 индексов); API: `POST/PUT /api/clients`, `POST/PUT /api/suppliers` (админ всегда, кладовщик — только `POST` по флагу, `PUT` только админ; `409` на дубли `lower(btrim(...))`), `GET/PUT /api/counterparties/settings`, `GET /api/counterparties/permissions`, `POST /api/auth/login|logout`, `GET /api/auth/me`; аудит `Create/Update`; тесты `CounterpartyEndpointTests`; README обновлены |
 | 2026-12-18 | v1.0 (контрагенты, `wsv3`) | `e1b5c6d`: страницы `/login`, `/admin/counterparties` (два переключателя «Разрешить кладовщику создавать поставщиков/клиентов»), кнопки «Новый клиент»/«Новый поставщик» и модальные формы, «Редактировать» в карточках только админу, скрытие кнопок по `/api/counterparties/permissions`, обработка `400/401/403/409`, тесты и README; справка `/help` обновлена |
+| 2026-12-18 | v1.0 (пользователи, `SkladNew`) | `35d232c`: `IdentitySeedService` (роли, `admin`/`admin`, `manager`/`manager`, переопределение `SEED_ADMIN_*`/`SEED_MANAGER_*`, идемпотентность, `LogError` без падения старта), `IdentityOptions.Password` (минимум 4, остальные требования off), `EmployeeCardService` (авто-`Сотрудник`, опциональный `СотрудникId`), `UsersController`/`UserAdminService` (`/api/users`, смена роли, сброс пароля, блокировка через `LockoutEnd`), запреты self/last-admin (`400`), аудит `EntityType=User` с `EntityId=СотрудникId`; тесты `UserAdminTests`; README обновлены. **На проде сменить дефолтные пароли `admin`/`manager`** |
+| 2026-12-18 | v1.0 (пользователи, `wsv3`) | `312aa08`: `/admin/users` (таблица, создание через `POST /api/users`, модальный сброс пароля, переключатели роли/статуса, запрет действий над собой), пункт «Пользователи» в меню только администратору, сервис `users.service.ts`, стили и тесты, справка `/help#users`, README |
 | — | v1.0 (переход) | Ожидает выполнения § 9; после приёмки обновить статус и § 2 |
 | — | v1.1 | `[PLANNED]` Identity |
 | — | v1.2 | `[PLANNED]` Mail |
