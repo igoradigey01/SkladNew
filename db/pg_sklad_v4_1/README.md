@@ -1,28 +1,31 @@
 # PostgreSQL 17 + pgvector: DDL склада (Sklad v4.1.1)
 
 Порт DDL живой базы MS SQL `Sklad_v4.1.1` на PostgreSQL 17 с расширением
-`pgvector`. Содержит структуру (DDL) для чистой базы и идемпотентную миграцию
-`migrate_revisions_stock.sql` для уже развёрнутой БД; данные из MS SQL
-в скриптах не переносились.
+`pgvector`. Содержит структуру (DDL) для чистой базы и идемпотентные миграции
+`migrate_revisions_stock.sql`, `migrate_counterparty_settings.sql` для уже
+развёрнутой БД; данные из MS SQL в скриптах не переносились.
 
 Проверено на `pgvector/pgvector:pg17` (PostgreSQL 17.12): все скрипты
 применяются без ошибок, повторный запуск `create-indexes.sql`,
-`create-triggers.sql`, `create-views.sql`, `migrate_revisions_stock.sql`
-проходит, триггеры проверены smoke-вставками.
+`create-triggers.sql`, `create-views.sql`, `migrate_revisions_stock.sql`,
+`migrate_counterparty_settings.sql` проходит, триггеры проверены
+smoke-вставками.
 
 ## Состав
 
 | Файл | Назначение |
 |---|---|
 | `create-database.sql` | создание базы `db_client1` (или `-v db_name=...`), UTF8 |
-| `create-tables.sql` | `CREATE EXTENSION IF NOT EXISTS vector;`, 3 последовательности, 27 таблиц |
-| `create-indexes.sql` | 58 индексов: обычные, `INCLUDE`, частичные уникальные, HNSW |
+| `create-tables.sql` | `CREATE EXTENSION IF NOT EXISTS vector;`, 3 последовательности, 28 таблиц |
+| `create-indexes.sql` | 60 индексов: обычные, `INCLUDE`, частичные уникальные, HNSW |
 | `create-triggers.sql` | 11 helper-функций + 10 триггеров (`ERRCODE='P0001'`) |
 | `create-views.sql` | 6 представлений |
 | `migrate_revisions_stock.sql` | идемпотентная миграция модуля ревизий и остатков (для уже развёрнутой БД) |
+| `migrate_counterparty_settings.sql` | идемпотентная миграция настроек доступа контрагентов и CI-индексов дублей |
+| `preflight_counterparty_duplicates.sql` | read-only отчёт о дублях `Клиент.Псевдоним` / `Поставщик.Название` |
 
-Итог: **27 таблиц, 6 представлений, 10 триггеров (11 функций),
-3 последовательности, 58 индексов** (включая HNSW и частичные уникальные).
+Итог: **28 таблиц, 6 представлений, 10 триггеров (11 функций),
+3 последовательности, 60 индексов** (включая HNSW и частичные уникальные).
 
 ### Миграция ревизий и остатков
 
@@ -54,6 +57,33 @@ psql -d sklad_v4_1 -v ON_ERROR_STOP=1 -f migrate_revisions_stock.sql
   с проводками `TR_Ревизия_Удаление` (`51016`).
 
 В `create-*.sql` те же изменения уже включены для чистой базы.
+
+### Миграция настроек контрагентов и защиты от дублей
+
+`migrate_counterparty_settings.sql` применяется к уже созданной базе:
+
+```bash
+psql -d sklad_v4_1 -v ON_ERROR_STOP=1 -f preflight_counterparty_duplicates.sql
+psql -d sklad_v4_1 -v ON_ERROR_STOP=1 -f migrate_counterparty_settings.sql
+```
+
+Что делает:
+
+- создаёт таблицу-синглтон `"НастройкиКонтрагентов"` (`Id = 1`, CHECK) с
+  короткими именами колонок из-за лимита PostgreSQL 63 байта:
+  `РазрешитьКлиентов`, `РазрешитьПоставщиков` (`boolean` по умолчанию
+  **`true`**, администратору они не нужны — он может создавать и
+  редактировать всегда), аудит-поля;
+- создаёт функциональные уникальные индексы
+  `UX_Клиент_Псевдоним_CI` и `UX_Поставщик_Название_CI` по
+  `lower(btrim(...))` — дубли вроде `Ромашка` / ` ромашка ` отклоняются.
+
+Исторические дубли не ломают миграцию: `preflight_counterparty_duplicates.sql`
+только показывает их (без изменений БД), а сама миграция при наличии дублей
+выводит `NOTICE` и создаёт **частичный** уникальный индекс только для новых
+записей (`"Id" > max("Id")`). После ручного устранения дублей повторный запуск
+заменяет частичный индекс полным. Индексы и таблица включены и в `create-*.sql`
+для чистой базы.
 
 ## Запуск
 

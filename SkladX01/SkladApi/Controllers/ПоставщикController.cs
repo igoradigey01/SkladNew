@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
 using Npgsql;
 using Microsoft.EntityFrameworkCore;
 using SkladApi.Dtos;
@@ -23,6 +24,8 @@ public class ПоставщикController : ControllerBase
     private readonly IОтданныеДеньгиRepository _отданныеДеньгиRepository;
     private readonly IAuditService _auditService;
     private readonly SkladContext _context;
+    private readonly ICounterpartyAccessService? _counterpartyAccess;
+    private readonly ICounterpartyService? _counterpartyService;
 
     public ПоставщикController(
         IПоставщикRepository поставщикRepository,
@@ -30,7 +33,9 @@ public class ПоставщикController : ControllerBase
         IПолученныйТоварRepository полученныйТоварRepository,
         IОтданныеДеньгиRepository отданныеДеньгиRepository,
         IAuditService auditService,
-        SkladContext context)
+        SkladContext context,
+        ICounterpartyAccessService? counterpartyAccess = null,
+        ICounterpartyService? counterpartyService = null)
     {
         _поставщикRepository = поставщикRepository;
         _сделкаПоставщикаRepository = сделкаПоставщикаRepository;
@@ -38,6 +43,8 @@ public class ПоставщикController : ControllerBase
         _отданныеДеньгиRepository = отданныеДеньгиRepository;
         _auditService = auditService;
         _context = context;
+        _counterpartyAccess = counterpartyAccess;
+        _counterpartyService = counterpartyService;
     }
 
     [HttpGet]
@@ -78,6 +85,69 @@ public class ПоставщикController : ControllerBase
         var supplier = await _поставщикRepository.GetByIdAsync(id);
 
         return supplier is null ? NotFound() : Ok(supplier);
+    }
+
+    /// <summary>Создаёт нового поставщика. Доступно администратору и кладовщику по флагу.</summary>
+    [HttpPost]
+    [Authorize]
+    public async Task<ActionResult<ПоставщикDto>> CreateSupplier(
+        [FromBody] СохранитьПоставщикаDto? dto,
+        CancellationToken cancellationToken)
+    {
+        if (_counterpartyAccess is null || _counterpartyService is null)
+        {
+            return StatusCode(StatusCodes.Status500InternalServerError);
+        }
+
+        if (!_counterpartyAccess.IsAuthenticated(User))
+        {
+            return Unauthorized(new { error = "Требуется вход." });
+        }
+
+        var permissions = await _counterpartyAccess.GetPermissionsAsync(User, cancellationToken);
+
+        if (!permissions.МожноСоздаватьПоставщиков)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { error = "Создание поставщиков запрещено администратором." });
+        }
+
+        var result = await _counterpartyService.CreateSupplierAsync(dto, cancellationToken);
+
+        return MapSupplierResult(result, created: true);
+    }
+
+    /// <summary>Редактирует поставщика. Доступно только администратору.</summary>
+    [HttpPut("{id:int}")]
+    [Authorize]
+    public async Task<ActionResult<ПоставщикDto>> UpdateSupplier(
+        int id,
+        [FromBody] СохранитьПоставщикаDto? dto,
+        CancellationToken cancellationToken)
+    {
+        if (_counterpartyAccess is null || _counterpartyService is null)
+        {
+            return StatusCode(StatusCodes.Status500InternalServerError);
+        }
+
+        if (!_counterpartyAccess.IsAuthenticated(User))
+        {
+            return Unauthorized(new { error = "Требуется вход." });
+        }
+
+        var permissions = await _counterpartyAccess.GetPermissionsAsync(User, cancellationToken);
+
+        if (!permissions.МожноРедактироватьПоставщиков)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { error = "Редактирование поставщиков доступно только администратору." });
+        }
+
+        var result = await _counterpartyService.UpdateSupplierAsync(id, dto, cancellationToken);
+
+        return MapSupplierResult(result, created: false);
     }
 
     [HttpGet("{id:int}/summary")]
@@ -647,4 +717,23 @@ public class ПоставщикController : ControllerBase
 
         return NoContent();
     }
+
+    private ActionResult<ПоставщикDto> MapSupplierResult(
+        CounterpartyWriteResult<ПоставщикDto> result,
+        bool created) =>
+        result.Status switch
+        {
+            CounterpartyWriteStatus.Ok when created =>
+                CreatedAtAction(nameof(GetSupplier), new { id = result.Value!.Id }, result.Value),
+            CounterpartyWriteStatus.Ok => Ok(result.Value),
+            CounterpartyWriteStatus.NotFound =>
+                NotFound(new { error = result.Error ?? "Поставщик не найден." }),
+            CounterpartyWriteStatus.ValidationError =>
+                BadRequest(new { error = result.Error }),
+            CounterpartyWriteStatus.Conflict =>
+                Conflict(new { error = result.Error }),
+            _ => StatusCode(
+                StatusCodes.Status500InternalServerError,
+                new { error = result.Error ?? "Не удалось сохранить поставщика." }),
+        };
 }

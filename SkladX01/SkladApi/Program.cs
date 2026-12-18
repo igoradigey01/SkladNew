@@ -187,6 +187,8 @@ builder.Services.AddHostedService<ParsingQueueWorker>();
 builder.Services.AddScoped<IAuditLogRepository, AuditLogRepository>();
 builder.Services.AddScoped<IEmployeeContext, EmployeeContext>();
 builder.Services.AddScoped<IAuditService, AuditService>();
+builder.Services.AddScoped<ICounterpartyAccessService, CounterpartyAccessService>();
+builder.Services.AddScoped<ICounterpartyService, CounterpartyService>();
 
 // Настройки LLM из админки и единый статус для индикатора в шапке.
 builder.Services.AddSingleton<ILlmSettingsStore, LlmSettingsStore>();
@@ -262,6 +264,36 @@ builder.Services.AddIdentity<ApplicationUser, IdentityRole>(options =>
     .AddEntityFrameworkStores<HRContext>()
     .AddDefaultTokenProviders();
 
+// Для API не отдаём HTML-редирект на страницу входа: анонимный запрос — 401,
+// нехватка прав — 403.
+builder.Services.ConfigureApplicationCookie(options =>
+{
+    options.Events.OnRedirectToLogin = context =>
+    {
+        if (context.Request.Path.StartsWithSegments("/api"))
+        {
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return Task.CompletedTask;
+        }
+
+        context.Response.Redirect(context.RedirectUri);
+        return Task.CompletedTask;
+    };
+
+    options.Events.OnRedirectToAccessDenied = context =>
+    {
+        if (context.Request.Path.StartsWithSegments("/api"))
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return Task.CompletedTask;
+        }
+
+        context.Response.Redirect(context.RedirectUri);
+        return Task.CompletedTask;
+    };
+});
+
+builder.Services.AddAuthorization();
 builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();

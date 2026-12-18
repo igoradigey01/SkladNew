@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
 using Npgsql;
 using Microsoft.EntityFrameworkCore;
 using SkladApi.Dtos;
@@ -25,6 +26,8 @@ public class КлиентController : ControllerBase
     private readonly IAuditService _auditService;
     private readonly SkladContext _context;
     private readonly ILogger<КлиентController> _logger;
+    private readonly ICounterpartyAccessService? _counterpartyAccess;
+    private readonly ICounterpartyService? _counterpartyService;
 
     public КлиентController(
         IКлиентRepository клиентRepository,
@@ -34,7 +37,9 @@ public class КлиентController : ControllerBase
         IClientVoiceSearchService voiceSearch,
         IAuditService auditService,
         SkladContext context,
-        ILogger<КлиентController> logger)
+        ILogger<КлиентController> logger,
+        ICounterpartyAccessService? counterpartyAccess = null,
+        ICounterpartyService? counterpartyService = null)
     {
         _клиентRepository = клиентRepository;
         _меткаРасчетRepository = меткаРасчетRepository;
@@ -44,6 +49,8 @@ public class КлиентController : ControllerBase
         _auditService = auditService;
         _context = context;
         _logger = logger;
+        _counterpartyAccess = counterpartyAccess;
+        _counterpartyService = counterpartyService;
     }
 
     [HttpGet]
@@ -88,6 +95,69 @@ public class КлиентController : ControllerBase
         var client = await _клиентRepository.GetByIdAsync(id);
 
         return client is null ? NotFound() : Ok(client);
+    }
+
+    /// <summary>Создаёт нового клиента. Доступно администратору и кладовщику по флагу.</summary>
+    [HttpPost]
+    [Authorize]
+    public async Task<ActionResult<КлиентDto>> CreateClient(
+        [FromBody] СохранитьКлиентаDto? dto,
+        CancellationToken cancellationToken)
+    {
+        if (_counterpartyAccess is null || _counterpartyService is null)
+        {
+            return StatusCode(StatusCodes.Status500InternalServerError);
+        }
+
+        if (!_counterpartyAccess.IsAuthenticated(User))
+        {
+            return Unauthorized(new { error = "Требуется вход." });
+        }
+
+        var permissions = await _counterpartyAccess.GetPermissionsAsync(User, cancellationToken);
+
+        if (!permissions.МожноСоздаватьКлиентов)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { error = "Создание клиентов запрещено администратором." });
+        }
+
+        var result = await _counterpartyService.CreateClientAsync(dto, cancellationToken);
+
+        return MapClientResult(result, created: true);
+    }
+
+    /// <summary>Редактирует клиента. Доступно только администратору.</summary>
+    [HttpPut("{id:int}")]
+    [Authorize]
+    public async Task<ActionResult<КлиентDto>> UpdateClient(
+        int id,
+        [FromBody] СохранитьКлиентаDto? dto,
+        CancellationToken cancellationToken)
+    {
+        if (_counterpartyAccess is null || _counterpartyService is null)
+        {
+            return StatusCode(StatusCodes.Status500InternalServerError);
+        }
+
+        if (!_counterpartyAccess.IsAuthenticated(User))
+        {
+            return Unauthorized(new { error = "Требуется вход." });
+        }
+
+        var permissions = await _counterpartyAccess.GetPermissionsAsync(User, cancellationToken);
+
+        if (!permissions.МожноРедактироватьКлиентов)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { error = "Редактирование клиентов доступно только администратору." });
+        }
+
+        var result = await _counterpartyService.UpdateClientAsync(id, dto, cancellationToken);
+
+        return MapClientResult(result, created: false);
     }
 
     [HttpGet("{id:int}/summary")]
@@ -714,4 +784,23 @@ public class КлиентController : ControllerBase
 
         return Ok(candidates);
     }
+
+    private ActionResult<КлиентDto> MapClientResult(
+        CounterpartyWriteResult<КлиентDto> result,
+        bool created) =>
+        result.Status switch
+        {
+            CounterpartyWriteStatus.Ok when created =>
+                CreatedAtAction(nameof(GetClient), new { id = result.Value!.Id }, result.Value),
+            CounterpartyWriteStatus.Ok => Ok(result.Value),
+            CounterpartyWriteStatus.NotFound =>
+                NotFound(new { error = result.Error ?? "Клиент не найден." }),
+            CounterpartyWriteStatus.ValidationError =>
+                BadRequest(new { error = result.Error }),
+            CounterpartyWriteStatus.Conflict =>
+                Conflict(new { error = result.Error }),
+            _ => StatusCode(
+                StatusCodes.Status500InternalServerError,
+                new { error = result.Error ?? "Не удалось сохранить клиента." }),
+        };
 }

@@ -31,7 +31,10 @@ public class AuditController : ControllerBase
 
         if (canonicalType is null)
         {
-            return BadRequest("Неизвестный тип сущности. Ожидается invoice или payment.");
+            return BadRequest(
+                "Неизвестный тип сущности. Ожидается invoice, payment, " +
+                "supplier-invoice, supplier-payment, client, supplier, " +
+                "llm-settings или counterparty-settings.");
         }
 
         if (entityId <= 0)

@@ -33,6 +33,8 @@ public sealed class GlobalExceptionHandler : IExceptionHandler
             httpContext.Request.Method,
             httpContext.Request.Path);
 
+        var postgres = PostgresErrors.Find(exception);
+
         var (status, title) = exception switch
         {
             ArgumentException or FormatException =>
@@ -41,6 +43,12 @@ public sealed class GlobalExceptionHandler : IExceptionHandler
                 (HttpStatusCode.Forbidden, "Доступ запрещён"),
             KeyNotFoundException =>
                 (HttpStatusCode.NotFound, "Ресурс не найден"),
+            _ when postgres is not null && PostgresErrors.IsUniqueViolation(postgres) =>
+                (HttpStatusCode.Conflict, "Нарушена уникальность данных"),
+            _ when postgres is not null &&
+                (PostgresErrors.IsCheckViolation(postgres) ||
+                 PostgresErrors.IsStringTooLong(postgres)) =>
+                (HttpStatusCode.BadRequest, "Некорректные данные запроса"),
             NpgsqlException =>
                 (HttpStatusCode.ServiceUnavailable, "База данных недоступна"),
             _ =>
