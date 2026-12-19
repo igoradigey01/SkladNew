@@ -559,17 +559,19 @@ docker run --rm --network x01-net \
 
 Что делает скрипт: конвертирует `BIT → bool`, `DATETIME/DATETIME2 → timestamptz (UTC)`, `UNIQUEIDENTIFIER → uuid`, `VARBINARY(4096) → vector(1024)`; грузит в топологическом порядке FK; два self-FK (`ГруппаНоменклатуры`, `КатегорииСайта`) — в два шага; отключает пользовательские триггеры на время заливки; синхронизирует identity-последовательности и `seq_НомерСделки*`. Повторный запуск идемпотентен: чистит целевые таблицы и заливает заново.
 
+**Совместимость с 28-табличной схемой:** `НастройкиКонтрагентов` — PG-only таблица, скрипт не требует её наличия в MS SQL и не очищает singleton-строку; в `verify_migration.py` она проверяется отдельно (`Id = 1`, boolean-флаги). Новые PG-only колонки `Ревизия.СкладId/UETR/Comment` обрабатываются автоматически: `СкладId` заполняется первым складом (таблица `Склад` уже загружена по FK), `UETR` получает `DEFAULT gen_random_uuid()`, `Comment` — `NULL`; хеши и сверка используют только общие колонки, а `verify` отдельно проверяет заполненность/уникальность `UETR` и наличие `СкладId`. Обновлённые `migrate_from_mssql.py` и `verify_migration.py` лежат в `/mnt/developer/postgres-dev/`; перед запуском на сервере скопировать их в `/mnt/data/x01-platform/migrate/`.
+
 ### 7.4 Сверка
 
 `verify_migration.py` проверяет:
 
-- количество строк по 27 + 10 таблицам;
-- построчный SHA-256;
+- количество строк по 27 таблицам из MS SQL и 10 таблицам HR; PG-only `НастройкиКонтрагентов` и новые колонки `Ревизия` проверяются отдельно;
+- построчный SHA-256 по общим колонкам;
 - контрольные суммы финансов/остатков и представлений;
 - min/max дат (перевод в UTC);
 - непустые `vector(1024)` и совпадение выборки векторов;
 - работоспособность HNSW-поиска;
-- синхронизацию identity и `seq_НомерСделки*`;
+- синхронизацию identity, `seq_НомерСделки*` и стартовое состояние `seq_НомерРевизии`;
 - отсутствие FK-сирот.
 
 Дополнительно — проверка регистрозависимых UNIQUE (MSSQL был `CI`):
@@ -686,15 +688,20 @@ curl -s -m 600 -F file=@sample.wav \
 | `docker ps` | `x01-postgres`, `x01-whisper` — `healthy`; клиентские — `healthy` |
 | `curl :8081/api/health` | `db` содержит `PostgreSQL`, `whisper.configured=true`, `whisper.available=true` |
 | `curl :8081/api/llm/status` | `local.available=true`, `state=local`, модель `gemma4:e4b` |
-| `curl ':8081/api/stock?warehouseId=1'` | `200`, массив остатков (`складId`, `номенклатураId`, `код`, `название`, `единица`, `остаток`) |
-| `curl :8081/api/revisions` | `200`, исторические `REV-AUD-A0..A4` с `складId=1` |
-| Открыть `/revisions` и `/stock` в UI | страницы загружаются; «Печать ведомости» открывает `revision-sheet`; закрытый склад по дате даёт `400` с текстом `51015` |
-| `curl :8081/api/counterparties/permissions` без cookie | `401`; после входа админом — все права `true` |
+| `curl ':8081/api/stock?warehouseId=1'` без cookie | `401`; с cookie staff — `200`, массив остатков (`складId`, `номенклатураId`, `код`, `название`, `единица`, `остаток`) |
+| `curl :8081/api/revisions` без cookie | `401`; с cookie staff — `200`, исторические `REV-AUD-A0..A4` с `складId=1` |
+| Открыть `/revisions` и `/stock` в UI | без входа — редирект на `/login?returnUrl=...`; после входа staff страницы загружаются; «Печать ведомости» открывает `revision-sheet`; закрытый склад по дате даёт `400` с текстом `51015` |
+| Публичный белый список API | `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`, `GET /api/health`, `GET /api/llm/status` — доступны без входа (`me` — `401` без cookie); остальные `/api/*` анонимно — `401` (например `/api/clients`, `/api/nomenclature/quick-search`, `/api/warehouses`, `/api/audit/invoice/1`, `/api/references/types`, `/api/storefront/categories`, `/api/llm/settings`) |
+| Публичные страницы SPA | `GET /login` и `GET /help` открываются без входа; `/clients`, `/stock`, `/admin/users` без входа — редирект на `/login?returnUrl=...` |
+| Вход и меню по ролям | после входа кладовщик видит «Клиенты/Поставщики/Ревизии/Остатки/Справка» без меню «Админ»; администратор видит полное меню; после выхода — возврат на `/login` |
+| `curl :8081/api/counterparties/permissions` без cookie | `401`; после входа админом — все права `true`; кладовщиком — `можноРедактировать* = false` |
 | Админ в `/admin/counterparties` | два переключателя сохраняются (`PUT .../settings`), пишутся в `AuditLog` |
 | Кладовщик: `POST /api/clients` / `POST /api/suppliers` | `201` при включённом флаге, `403` при выключенном; `PUT` — всегда `403` |
 | `POST` дубля контрагента (другой регистр/пробелы) | `409`, запись не создана |
 | Первый старт API без пользователей | созданы роли и `admin`/`admin`, `manager`/`manager` (или из `SEED_*`), вход под ними `200`; повторный рестарт — дублей и перезаписи паролей нет |
-| `GET :8081/api/users` админом / кладовщиком | `200` со списком и ролями / `403` |
+| `GET :8081/api/users`, `/api/references/types`, `/api/audit/invoice/1`, `/api/storefront/categories` админом / кладовщиком | `200` / `403`; `PUT /api/llm/settings`, `POST /api/llm/test` кладовщиком — `403`, анонимом — `401` |
+| `PUT /api/clients/{id}` кладовщиком / админом | кладовщик `403`; админ `200` (создание по флагу — `201`) |
+| `POST :8081/api/recognition/transcribe` анонимом / staff | аноним `401`; staff: `200 {"text":""}` на тишине, `400` без файла, `415` на webm |
 | `/admin/users`: создание, роль, пароль, блокировка | `POST /api/users` `201`; `PUT .../role` и `.../status`, `POST .../reset-password` `200`; запреты себя/последнего админа `400`; операции в `AuditLog` (`EntityType=User`) |
 | `/api/revisions` и `/api/stock` анонимом / кладовщиком / админом | аноним `401`; кладовщик и админ: `GET /api/revisions`, `GET /api/stock?warehouseId=1` → `200`, создание черновика, `PATCH .../lines/{id}`, `POST .../refresh` → `201/200`; неизвестная роль `403` |
 | `POST /api/revisions/{code}/complete` | админ `200`; кладовщик `403`; аноним `401`; в UI `/revisions/:code` у кладовщика кнопка «Завершить ревизию» `disabled` с подсказкой «Завершение ревизии и закрытие периода доступно только администратору» |
@@ -702,7 +709,6 @@ curl -s -m 600 -F file=@sample.wav \
 | `curl http://10.42.0.100/` | `200`, SSR-HTML |
 | `curl http://10.42.0.100/no-such-page` | `404` (не `200`) |
 | `curl http://10.42.0.100:8081/` | `200`, SPA |
-| `POST :8081/api/recognition/transcribe` | `200 {"text":""}` на тишине; `400` без файла; `415` на webm |
 | `getent hosts x01-whisper` из `client1-sklad-api` | резолвится |
 | `find` по publish § 8.1 | пусто |
 | `pg_dump` + `pg_restore --list` | дамп читается, список объектов непустой |
@@ -810,7 +816,7 @@ docker compose --env-file .env -f clients/client1.yml up -d
 
 - `caddy_data` хранит сертификаты; при пересоздании не удалять.
 - После правки глобальных опций Caddy — `docker compose ... restart caddy`; после правки `clients/*.caddy` — `docker exec x01-caddy caddy reload --config /etc/caddy/Caddyfile`.
-- `UseHttpsRedirection` в `SkladApi` при TLS на Caddy: добавить `UseForwardedHeaders` (`X-Forwarded-Proto`) или убрать редирект. Иначе приложение видит `http`, и Secure-cookie/абсолютные ссылки могут быть неверными. Это код-изменение, не только ops.
+- `UseForwardedHeaders` (`X-Forwarded-For/Proto`) уже включён в `SkladApi` перед `UseHttpsRedirection`/аутентификацией — за Caddy приложение видит `https` и выставляет Secure-cookie; порт 8081 при этом должен быть закрыт снаружи (только прокси).
 - `SERVER_ORIGIN`/`PUBLIC_ORIGIN`/`NG_ALLOWED_HOSTS` у SSR обновить на `https://…` при смене адреса, иначе абсолютные ссылки и проверка `Host` сломаются.
 
 ---
@@ -822,7 +828,7 @@ docker compose --env-file .env -f clients/client1.yml up -d
 | Ollama `0.0.0.0:11434` без аутентификации | ограничить firewall: разрешить `127.0.0.1` и `172.18.0.0/16` (docker bridge), закрыть LAN/WAN |
 | Админка `:8081` по HTTP | перевести на HTTPS (поддомен) и закрыть 8081 снаружи; пароли не должны ходить открытым текстом |
 | Дефолтные `admin`/`admin`, `manager`/`manager` | **обязательно сменить на проде** после первого входа (или задать свои `SEED_ADMIN_*`/`SEED_MANAGER_*`); не оставлять дефолтные пароли |
-| Swagger включён в Production | отключить/закрыть (`UseSwagger` под `IsDevelopment`) |
+| Swagger в Production | отключён в `Program.cs` (`UseSwagger`/`UseSwaggerUI` только при `IsDevelopment`); проверить, что `/swagger` в prod отвечает `404` |
 | `ShopApi` CORS `AllowAnyOrigin` | ограничить доменом витрины, если появятся чувствительные методы |
 | MS SQL `1433` | уже только `127.0.0.1`; после декоммиссии закрыть |
 | `.env` | 0600, owner `ks34`, не в git |
@@ -858,6 +864,7 @@ Ops-агент контура `03_APP_STACK` при выкатке на `10.42.0
 - **Сделано в рамках доработки контрагентов (2026-12-18):** минимальный cookie-вход ASP.NET Identity (`POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`), роли `Администратор`/`Кладовщик` (`db/pg_sklad_v1_hr/migrate_roles.sql`), для `/api/*` без HTML-редиректов (`401`/`403`); права на создание/редактирование контрагентов и настройки доступа. Полноценный SSO/OIDC — по-прежнему в плане v1.1.
 - **Сделано в доработке пользователей (2026-12-18):** `IdentitySeedService` при старте создаёт роли и учётные записи по умолчанию `admin`/`admin`, `manager`/`manager` (переопределение `SEED_ADMIN_*`/`SEED_MANAGER_*`, идемпотентно, без перезаписи паролей), парольная политика `RequiredLength=4`; `UsersController` (`[Authorize(Roles="Администратор")]`): `GET/POST /api/users`, `PUT /api/users/{id}/role`, `POST /api/users/{id}/reset-password`, `PUT /api/users/{id}/status`, запреты снятия роли с себя/последнего админа и самоблокировки (`400`), аудит `EntityType=User`; UI `/admin/users` (таблица, создание, сброс пароля, переключатели роли/статуса) и справка `/help#users`.
 - **Сделано в доработке прав ревизий (2026-12-18):** `/api/revisions` и `/api/stock` закрыты `[Authorize(Roles="Администратор,Кладовщик")]` (`401` аноним, `403` неизвестная роль); `POST /api/revisions/{code}/complete` — только `Администратор` (`403` кладовщику); черновики, ввод факта, строки, пересчёт и печать доступны обеим ролям. В UI `/revisions/:code` у кладовщика кнопка «Завершить ревизию» `disabled` с подсказкой; справка `/help#revisions` и README обновлены. DDL/переменных окружения не менялось — требуется только пересборка/деплой `SkladApi` и `dist/admin`.
+- **Сделано в доработке строгой авторизации (2026-12-19):** весь `SkladApi` закрыт ролями, публичный белый список — только `AuthController` (`login`/`logout`/`me`), `HealthController`, `GET /api/llm/status`; `AuditController` — только `Администратор`; операционные контроллеры (`КлиентController`, `ПоставщикController`, `NomenclatureController` чтение/поиск, `RecognitionController`, `СкладController`, `RevisionController`, `StockController`, `CounterpartySettingsController.permissions`, SignalR `/hubs/parsing`) — staff (`Администратор`/`Кладовщик`); админские действия (запись номенклатуры, эмбеддинги, фото, справочники, LLM settings/test, витрина/категории, пользователи, настройки контрагентов, завершение ревизии) — `403` кладовщику. Добавлены `AuthorizationMatrixTests` (рефлексия по всем действиям), фронтенд `authGuard`/`adminGuard`, `401`-интерцептор с `returnUrl`, скрытие меню по ролям; обновлены README/справка/манифест. `migrate_from_mssql.py`/`verify_migration.py` совместимы с 28-табличной схемой (`НастройкиКонтрагентов` и PG-only поля `Ревизия`).
 - **План:** вынести аутентификацию/SSO в отдельный сервис (или OIDC-провайдер), добавить маршруты в Caddy (`/auth/*` или поддомен), определить схему токенов/куки, миграцию пользователей.
 - **Не делать:** повторно создавать `db_clientX_hr` и Identity-таблицы; они уже есть.
 - **Предусловия:** TLS (куки/токены), решение по SSO, обновление `clientX.yml` и Caddy.
@@ -885,6 +892,9 @@ Ops-агент контура `03_APP_STACK` при выкатке на `10.42.0
 | 2026-12-18 | v1.0 (пользователи, `wsv3`) | `312aa08`: `/admin/users` (таблица, создание через `POST /api/users`, модальный сброс пароля, переключатели роли/статуса, запрет действий над собой), пункт «Пользователи» в меню только администратору, сервис `users.service.ts`, стили и тесты, справка `/help#users`, README |
 | 2026-12-18 | v1.0 (права ревизий, `SkladNew`) | `5ef28de`: `RevisionController` и `StockController` — `[Authorize(Roles="Администратор,Кладовщик")]`, явные проверки staff (`401`/`403`), `Complete` — `[Authorize(Roles="Администратор")]` (`403` кладовщику, сообщение о закрытии периода); `AppRoles.AdminOrStorekeeper`; матрица прав и рефлексия атрибутов в `RevisionEndpointTests` (аноним/кладовщик/админ/неизвестная роль); README |
 | 2026-12-18 | v1.0 (права ревизий, `wsv3`) | `8b2bf13`: `revision-page` проверяет роль через `AuthService`; кнопка «Завершить ревизию» у кладовщика `disabled` с подсказкой «Завершение ревизии и закрытие периода доступно только администратору», guard в `complete()`; обработка `401` на страницах ревизий/остатков (`accessErrorMessage`); справка `/help#revisions` о ролях, тесты (`revision-page`, `revisions-page`, `stock-page`, `help`) и README |
+| 2026-12-19 | v1.0 (строгая авторизация, `SkladNew`) | `56439b7`: закрыты все контроллеры и SignalR-хаб по матрице: публичный белый список (`AuthController`, `HealthController`, `GET /api/llm/status`), staff-роли для склада/ревизий/контрагентов/номенклатуры/распознавания, только администратор для аудита, LLM, справочников, витрины, записи номенклатуры и фото; `AuthorizationMatrixTests` (298 тестов); `UseForwardedHeaders` за Caddy, Swagger только Development; README обновлён |
+| 2026-12-19 | v1.0 (строгая авторизация, `wsv3`) | `4b9b915`: `AuthStateService`, `AuthService.ensureLoaded()`, `authGuard`/`adminGuard`, `401`-интерцептор с `returnUrl` и проверкой внутреннего пути, скрытие рабочих ссылок без входа и всего меню «Админ» без роли администратора; публичны только `/login` и `/help`; тесты guard/interceptor/меню/справки; README обновлён |
+| 2026-12-19 | v1.0 (миграция PG) | `migrate_from_mssql.py`/`verify_migration.py` обновлены под 28 таблиц: PG-only `НастройкиКонтрагентов` (singleton `Id=1`) и колонки `Ревизия.СкладId/UETR/Comment`, хеши по общим колонкам, проверка `seq_НомерРевизии`; скрипты синхронизированы с `/mnt/developer/postgres-dev/` (копировать на сервер в `/mnt/data/x01-platform/migrate/`) |
 | — | v1.0 (переход) | Ожидает выполнения § 9; после приёмки обновить статус и § 2 |
 | — | v1.1 | `[PLANNED]` Identity |
 | — | v1.2 | `[PLANNED]` Mail |
