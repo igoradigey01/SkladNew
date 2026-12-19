@@ -13,6 +13,7 @@ namespace SkladApi.Controllers;
 
 [ApiController]
 [Route("api/suppliers")]
+[Authorize(Roles = AppRoles.AdminOrStorekeeper)]
 public class ПоставщикController : ControllerBase
 {
     private static readonly string[] AllowedSort = ["id", "name", "city"];

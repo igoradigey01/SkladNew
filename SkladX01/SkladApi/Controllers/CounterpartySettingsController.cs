@@ -25,7 +25,7 @@ public class CounterpartySettingsController : ControllerBase
     }
 
     [HttpGet("permissions")]
-    [Authorize]
+    [Authorize(Roles = AppRoles.AdminOrStorekeeper)]
     public async Task<ActionResult<ПраваКонтрагентовDto>> GetPermissions(
         CancellationToken cancellationToken)
     {

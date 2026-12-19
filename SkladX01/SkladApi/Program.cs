@@ -3,6 +3,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Http.Resilience;
 using HRDB.Data;
 using HRDB.Models;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Polly;
@@ -304,6 +305,16 @@ builder.Services.ConfigureApplicationCookie(options =>
     };
 });
 
+// SkladApi работает за Caddy: без ForwardedHeaders приложение видит HTTP
+// и не выставляет Secure-cookie Identity при HTTPS на прокси.
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders =
+        ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.KnownIPNetworks.Clear();
+    options.KnownProxies.Clear();
+});
+
 builder.Services.AddAuthorization();
 builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
@@ -335,10 +346,14 @@ using (var seedScope = app.Services.CreateScope())
 WarnIfWhisperMissing(app);
 LogLlmMode(app);
 
+app.UseForwardedHeaders();
 app.UseExceptionHandler();
 
-app.UseSwagger();
-app.UseSwaggerUI();
+if (app.Environment.IsDevelopment())
+{
+    app.UseSwagger();
+    app.UseSwaggerUI();
+}
 
 app.UseHttpsRedirection();
 app.UseAuthentication();

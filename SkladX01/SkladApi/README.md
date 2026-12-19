@@ -252,13 +252,28 @@ psql -d sklad_v1_hr -f ../db/pg_sklad_v1_hr/create-identity-tables.sql
 
 ### Аутентификация и права контрагентов
 
-Минимальный вход — cookie ASP.NET Identity (`POST /api/auth/login`,
+Вход — cookie ASP.NET Identity (`POST /api/auth/login`,
 `POST /api/auth/logout`, `GET /api/auth/me`). Роли в `AspNetRoles` создаёт
 идемпотентный `db/pg_sklad_v1_hr/migrate_roles.sql`: `Администратор` и
 `Кладовщик`. Для `/api/*` анонимный запрос получает `401`, нехватка прав —
-`403` (без HTML-редиректа). Чтение списков/карточек/документов по-прежнему
-доступно без входа; создание и редактирование карточек контрагентов и
-настройки — только с аутентификацией.
+`403` (без HTML-редиректа). Публичный белый список строгий: только
+`POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`,
+`GET /api/health` и `GET /api/llm/status`; остальные действия требуют входа.
+
+| Область | Администратор | Кладовщик | Аноним |
+|---|---|---|---|
+| Клиенты, поставщики, сделки, накладные, приходы, платежи | да | да (редактирование карточек — `403`) | `401` |
+| Ревизии и остатки (`/api/revisions`, `/api/stock`) | да | да; завершение ревизии — `403` | `401` |
+| Номенклатура (поиск/чтение), распознавание, склады | да | да | `401` |
+| Номенклатура: создание/изменение, эмбеддинги, `/admin`, фото | да | `403` | `401` |
+| `GET /api/counterparties/permissions` | да | да | `401` |
+| `GET/PUT /api/counterparties/settings` | да | `403` | `401` |
+| Пользователи, справочники `/api/references`, LLM settings/test | да | `403` | `401` |
+| Аудит `/api/audit`, витрина `/api/storefront*` | да | `403` | `401` |
+| `AuthController`, `HealthController`, `GET /api/llm/status` | да | да | да |
+| SignalR `/hubs/parsing` | да | да | отклоняется |
+
+Для контрагентов действуют дополнительные правила по флагам:
 
 | Действие | Администратор | Кладовщик |
 |---|---|---|
@@ -266,6 +281,11 @@ psql -d sklad_v1_hr -f ../db/pg_sklad_v1_hr/create-identity-tables.sql
 | Создать поставщика (`POST /api/suppliers`) | всегда | по флагу `РазрешитьПоставщиков` |
 | Редактировать карточки (`PUT`) | всегда | `403` |
 | Настройки (`GET/PUT /api/counterparties/settings`) | да | `403` |
+
+За Caddy включены `UseForwardedHeaders` (`X-Forwarded-For/Proto`) — для
+корректного HTTPS-редиректа и Secure-cookie; Swagger включается только в
+Development. Тест-рефлексия `AuthorizationMatrixTests` проверяет, что каждое
+действие контроллера явно отнесено к белому списку, staff или администратору.
 
 Оба флага хранятся в singleton-таблице `НастройкиКонтрагентов` основной БД
 (`Id = 1`) и по умолчанию **включены**. Эффективные права для UI отдаёт

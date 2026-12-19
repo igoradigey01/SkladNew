@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
 using Npgsql;
 using SkladApi.Dtos;
 using SkladApi.Repositories;
@@ -9,6 +10,7 @@ namespace SkladApi.Controllers;
 /// <summary>Справочники номенклатуры для админки: Тип / Группа / Вид.</summary>
 [ApiController]
 [Route("api/references")]
+[Authorize(Roles = AppRoles.Admin)]
 public class СправочникиController : ControllerBase
 {
     private readonly IСправочникиRepository _refs;

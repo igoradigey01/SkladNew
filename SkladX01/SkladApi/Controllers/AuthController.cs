@@ -1,4 +1,5 @@
 using HRDB.Models;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using SkladApi.Dtos;
@@ -11,6 +12,7 @@ namespace SkladApi.Controllers;
 /// </summary>
 [ApiController]
 [Route("api/auth")]
+[AllowAnonymous]
 public class AuthController : ControllerBase
 {
     private readonly UserManager<ApplicationUser> _userManager;

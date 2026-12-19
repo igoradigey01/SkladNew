@@ -121,8 +121,9 @@ Identity (имена сохранены в camelCase и в кавычках, к�
 - Имена таблиц Identity чувствительны к регистру: обращаться к ним нужно
   в кавычках (`"AspNetUsers"`). EF Core/Npgsql делает это автоматически;
   сырые SQL-запросы должны кавычить имена.
-- Runtime (`SkladApi`, HR `DbContext`) остаётся T-SQL до отдельного
-  перевода приложения на PostgreSQL.
+- Runtime (`SkladApi`, HR `DbContext`) работает с PostgreSQL через
+  Npgsql/EF Core (`UseNpgsql`); строки подключения — `ConnectionStrings:SkladDb`
+  и `ConnectionStrings:HRDb`.
 
 ## Локальный dev-стенд
 

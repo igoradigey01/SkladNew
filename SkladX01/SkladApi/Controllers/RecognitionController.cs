@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SkladApi.Dtos;
 using SkladApi.Services;
@@ -7,6 +8,7 @@ namespace SkladApi.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
+[Authorize(Roles = AppRoles.AdminOrStorekeeper)]
 public class RecognitionController : ControllerBase
 {
     private const long MaxImageBytes = 15 * 1024 * 1024;

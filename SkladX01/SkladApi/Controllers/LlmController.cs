@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using SkladApi.Dtos;
@@ -12,6 +13,7 @@ namespace SkladApi.Controllers;
 /// </summary>
 [ApiController]
 [Route("api/llm")]
+[Authorize(Roles = AppRoles.Admin)]
 public class LlmController : ControllerBase
 {
     private readonly ILlmSettingsStore _store;
@@ -36,6 +38,7 @@ public class LlmController : ControllerBase
 
     /// <summary>Снимок состояния: локальная модель, облако, интернет.</summary>
     [HttpGet("status")]
+    [AllowAnonymous]
     public async Task<ActionResult<LlmStatusDto>> Status(
         [FromQuery] bool force,
         CancellationToken cancellationToken) =>

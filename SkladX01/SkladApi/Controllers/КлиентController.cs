@@ -13,6 +13,7 @@ namespace SkladApi.Controllers;
 
 [ApiController]
 [Route("api/clients")]
+[Authorize(Roles = AppRoles.AdminOrStorekeeper)]
 public class КлиентController : ControllerBase
 {
     private static readonly string[] AllowedSort = ["id", "alias", "name", "phone", "city"];
