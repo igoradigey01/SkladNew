@@ -381,18 +381,82 @@ whisper:
 | `DOTNET_GCHeapHardLimit` | sklad-api, shop-api | `0x10000000` |
 | `PORT` | shop-ssr | `4000` |
 | `INTERNAL_API_URL` | shop-ssr | `http://clientX-shop-api:8080` |
-| `SERVER_ORIGIN` | shop-ssr | публичный адрес витрины (`https://…` при домене) |
-| `PUBLIC_ORIGIN` | shop-ssr | то же |
+| `SERVER_ORIGIN` | shop-ssr | собственный адрес SSR-сервера (`http://127.0.0.1:4000` локально или внутренний адрес в сети) |
+| `PUBLIC_ORIGIN` | shop-ssr | публичный origin витрины (`https://x01.x-01.ru`): используется для canonical, OpenGraph, JSON-LD, `Sitemap:` в `robots.txt` и абсолютных URL в `sitemap.xml` |
+| `SEO_PROFILE_PATH` | shop-ssr | путь к runtime JSON-профилю SEO внутри контейнера (для клиента — `/app/config/seo-profile.json`); если не задан или файл отсутствует — читается встроенный `seo-profile.default.json` |
 | `NG_ALLOWED_HOSTS` | shop-ssr | `домен,127.0.0.1,localhost` |
 | `NODE_OPTIONS` | shop-ssr | `--max-old-space-size=256` |
 
 Важно:
 
+- **SEO-профиль и публичный origin витрины** настраиваются в runtime — см. § 6.1.
 - **`http://docker.internal` не использовать.** Проверено 2026-12-15: имя не резолвится (`NXDOMAIN`) и на хосте, и в контейнере. Рабочий адрес — `http://host.docker.internal:11434` + `extra_hosts: ["host.docker.internal:host-gateway"]` (уже так в `client1.yml`). Если нужно именно `docker.internal`, добавить алиас в `/etc/hosts` контейнера — но это лишняя сущность.
 - Npgsql не понимает `TrustServerCertificate`, `Max Pool Size`, `Server=…,1433` из MS SQL-строки. Переписать полностью; `Maximum Pool Size` — правильный ключ.
 - `Whisper__Endpoint` без завершающего слэша.
 - `Whisper__Required=true` не ставить: без Whisper остальной API должен работать.
 - `Embedding__Dimensions=1024` жёстко связано с `bge-m3`; при смене модели меняется и размерность, и DDL `vector(1024)`.
+
+### 6.1 Настройка SEO и специализации витрины под клиента (PUBLIC_ORIGIN + SEO_PROFILE_PATH)
+
+Обязательный порядок при развёртывании нового клиента:
+
+1. **Создать JSON-профиль клиента** в каталоге клиента:
+   `/mnt/data/x01-platform/clients/client_<id>/seo-profile.json`.
+   Обязательные поля: `brandName`, `nicheTitle`, `nicheDescription`, `schemaOrgType`,
+   `footerAboutText`, `platformTagline`; `keywords` — массив ключевых фраз
+   (рекомендуется). За основу взять `wsv3/apps/x01/seo-profile.example.json`: в нём
+   есть `_readme` (пояснение, т.к. JSON не поддерживает комментарии) и готовые
+   пресеты в `examples` для ниш «корпусная мебель на заказ», «ламинат и напольные
+   покрытия», «мягкая мебель (диваны/кровати)», «мебельная фурнитура и
+   столешницы». Скопировать выбранный пресет в корневые поля файла клиента;
+   служебные поля `_readme` и `examples` рантайм игнорирует.
+2. **Смонтировать профиль в контейнер `x01-ssr`** (в текущем compose — сервис
+   `clientX-shop-ssr` / `x01-shop-ssr`) как `/app/config/seo-profile.json`, задать
+   `SEO_PROFILE_PATH=/app/config/seo-profile.json` и публичный `PUBLIC_ORIGIN`:
+
+   ```yaml
+   x01-shop-ssr: # контейнер SSR (x01-ssr)
+     environment:
+       - PUBLIC_ORIGIN=https://client.example
+       - SEO_PROFILE_PATH=/app/config/seo-profile.json
+     volumes:
+       - ../clients/client_<id>/seo-profile.json:/app/config/seo-profile.json:ro
+   ```
+
+   Путь `../clients/...` указан относительно `/mnt/data/x01-platform`; если compose
+   лежит в другом каталоге, использовать путь относительно файла compose или
+   абсолютный. **Пересборка образа не требуется:** профиль читается при старте и
+   перечитывается по `mtime`; после замены файла достаточно перезапустить или
+   пересоздать контейнер SSR.
+3. **Проверить после запуска:**
+   - `curl -s https://<домен>/api/seo-profile` возвращает профиль клиента;
+   - `curl -s https://<домен>/` содержит `brandName`/`nicheTitle` в `<title>`,
+     `<h1>`, подвале и нужный `schemaOrgType` в JSON-LD;
+   - `curl -s https://<домен>/robots.txt` и `/sitemap.xml` отдают `200`, а URL
+     внутри начинаются с `PUBLIC_ORIGIN`.
+
+Переменные и ограничения:
+
+- **`PUBLIC_ORIGIN`** — публичный origin витрины со схемой и доменом
+  (`https://client.example`, без завершающего `/`). Обязателен в production:
+  используется для `canonical`, OpenGraph, JSON-LD, `Sitemap:` в `robots.txt` и
+  `<loc>` в `sitemap.xml`. При смене домена обновить и перезапустить SSR.
+- **`SEO_PROFILE_PATH`** — путь к JSON-профилю внутри контейнера
+  (`/app/config/seo-profile.json`). Если переменная не задана, файл отсутствует или
+  содержит битый JSON — витрина использует встроенный `seo-profile.default.json`
+  (корпусная мебель, `FurnitureStore`).
+- **Caddy витрины** должен направлять `/api/seo-profile` в SSR (текущая схема:
+  `/api/shop/*` → `clientX-shop-api`, остальное → `clientX-shop-ssr`).
+- **`server.ts`** читает `SEO_PROFILE_PATH` и отдаёт профиль также через
+  `GET /api/seo-profile` для клиентского роутинга Angular.
+
+Шпаргалка `schemaOrgType` для типовых ниш:
+
+| Ниша | `schemaOrgType` |
+|---|---|
+| Корпусная мебель, мебель на заказ, диваны и кровати | `FurnitureStore` |
+| Ламинат, напольные покрытия, товары для дома | `HomeGoodsStore` |
+| Мебельная фурнитура, комплектующие, столешницы | `HardwareStore` |
 
 ---
 
@@ -895,6 +959,8 @@ Ops-агент контура `03_APP_STACK` при выкатке на `10.42.0
 | 2026-12-19 | v1.0 (строгая авторизация, `SkladNew`) | `56439b7`: закрыты все контроллеры и SignalR-хаб по матрице: публичный белый список (`AuthController`, `HealthController`, `GET /api/llm/status`), staff-роли для склада/ревизий/контрагентов/номенклатуры/распознавания, только администратор для аудита, LLM, справочников, витрины, записи номенклатуры и фото; `AuthorizationMatrixTests` (298 тестов); `UseForwardedHeaders` за Caddy, Swagger только Development; README обновлён |
 | 2026-12-19 | v1.0 (строгая авторизация, `wsv3`) | `4b9b915`: `AuthStateService`, `AuthService.ensureLoaded()`, `authGuard`/`adminGuard`, `401`-интерцептор с `returnUrl` и проверкой внутреннего пути, скрытие рабочих ссылок без входа и всего меню «Админ» без роли администратора; публичны только `/login` и `/help`; тесты guard/interceptor/меню/справки; README обновлён |
 | 2026-12-19 | v1.0 (миграция PG) | `migrate_from_mssql.py`/`verify_migration.py` обновлены под 28 таблиц: PG-only `НастройкиКонтрагентов` (singleton `Id=1`) и колонки `Ревизия.СкладId/UETR/Comment`, хеши по общим колонкам, проверка `seq_НомерРевизии`; скрипты синхронизированы с `/mnt/developer/postgres-dev/` (копировать на сервер в `/mnt/data/x01-platform/migrate/`) |
+| 2026-12-21 | v1.0 (SEO, `wsv3`) | Витрина `x01`: title/description/OpenGraph/canonical, JSON-LD (`Organization`/`FurnitureStore`, `SoftwareApplication`, `Product`/`Offer`), SSR-маршруты `/robots.txt` и динамический `/sitemap.xml`, runtime-профиль ниши `SEO_PROFILE_PATH` (`seo-profile.default.json`, `seo-profile.example.json`) и `GET /api/seo-profile`; `skladX01_v0`: `noindex, nofollow`, `robots.txt`, описание платформы на `/login`; манифест дополнен `PUBLIC_ORIGIN` и `SEO_PROFILE_PATH` |
+| 2026-12-21 | v1.0 (SEO-профиль клиента) | Шаблон `wsv3/apps/x01/seo-profile.example.json` с примерами для корпусной мебели, ламината, мягкой мебели, фурнитуры/столешниц; в манифест добавлен § 6.1 «Настройка SEO и специализации витрины под клиента (PUBLIC_ORIGIN + SEO_PROFILE_PATH)»: путь `/mnt/data/x01-platform/clients/client_<id>/seo-profile.json`, монтирование в `x01-ssr` как `/app/config/seo-profile.json`, шпаргалка `schemaOrgType` |
 | — | v1.0 (переход) | Ожидает выполнения § 9; после приёмки обновить статус и § 2 |
 | — | v1.1 | `[PLANNED]` Identity |
 | — | v1.2 | `[PLANNED]` Mail |
