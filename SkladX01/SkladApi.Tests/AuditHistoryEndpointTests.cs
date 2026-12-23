@@ -63,7 +63,7 @@ public class AuditHistoryEndpointTests
         var controller = new AuditController(new FakeAuditLogRepository());
 
         var result = await controller.GetHistory(
-            "client", 1, 50, CancellationToken.None);
+            "unknown-entity", 1, 50, CancellationToken.None);
 
         Assert.IsType<BadRequestObjectResult>(result.Result);
     }

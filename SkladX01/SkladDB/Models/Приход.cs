@@ -6,7 +6,7 @@ public class Приход : AuditableEntity
     public Guid UETR { get; set; }
     public DateTime Date { get; set; }
     public int Type { get; set; }
-    public int ПоставщикId { get; set; }
+    public int? ПоставщикId { get; set; }
     public int НоменклатураId { get; set; }
     public int СкладId { get; set; }
     public decimal Quantity { get; set; }

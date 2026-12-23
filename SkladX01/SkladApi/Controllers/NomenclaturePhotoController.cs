@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using SkladApi.Services;
@@ -12,6 +13,7 @@ namespace SkladApi.Controllers;
 /// </summary>
 [ApiController]
 [Route("api/nomenclature/{nomenclatureId:int}/photo")]
+[Authorize(Roles = AppRoles.AdminOrStorekeeper)]
 public class NomenclaturePhotoController : ControllerBase
 {
     private readonly SkladContext _context;
@@ -45,6 +47,7 @@ public class NomenclaturePhotoController : ControllerBase
 
     /// <summary>Загрузить или заменить складское фото.</summary>
     [HttpPost]
+    [Authorize(Roles = AppRoles.Admin)]
     [RequestSizeLimit(20 * 1024 * 1024)]
     [RequestFormLimits(MultipartBodyLengthLimit = 20 * 1024 * 1024)]
     public async Task<IActionResult> Upload(
@@ -106,6 +109,7 @@ public class NomenclaturePhotoController : ControllerBase
 
     /// <summary>Удалить складское фото: строка в БД, затем файл.</summary>
     [HttpDelete]
+    [Authorize(Roles = AppRoles.Admin)]
     public async Task<IActionResult> Delete(
         int nomenclatureId,
         CancellationToken cancellationToken)

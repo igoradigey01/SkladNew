@@ -337,6 +337,12 @@ whisper:
 | `SRV_BACKUP_PASSWORD` | `srv_backup` MS SQL | есть, архив после v1.0 |
 | `CADDY_SITE` | адрес сайта (сейчас `10.42.0.100`) | обновить при домене |
 | `DEEPSEEK_API_KEY` | облачный fallback (сейчас пуст, `DeepSeek:Enabled=false`) | опционально |
+| `SEED_ADMIN_USERNAME` | логин первого администратора при старте (по умолчанию `admin`) | опционально; только на первый запуск |
+| `SEED_ADMIN_PASSWORD` | пароль первого администратора (по умолчанию `admin`); **только в `.env`**, после первого входа сменить/удалить | опционально; секрет |
+| `SEED_ADMIN_EMAIL` | email первого администратора | опционально |
+| `SEED_MANAGER_USERNAME` | логин первого кладовщика (по умолчанию `manager`) | опционально |
+| `SEED_MANAGER_PASSWORD` | пароль первого кладовщика (по умолчанию `manager`); **только в `.env`**, после первого входа сменить/удалить | опционально; секрет |
+| `SEED_MANAGER_EMAIL` | email первого кладовщика | опционально |
 | `IMAGE_TAG` | тег собираемых образов | рекомендуется добавить |
 
 Правила:
@@ -365,22 +371,92 @@ whisper:
 | `Embedding__Model` | sklad-api | `bge-m3` |
 | `Embedding__Dimensions` | sklad-api | `1024` |
 | `DeepSeek__Enabled` | sklad-api | `false` |
+| `SEED_ADMIN_USERNAME` | sklad-api | `${SEED_ADMIN_USERNAME}` (опционально; по умолчанию `admin`) |
+| `SEED_ADMIN_PASSWORD` | sklad-api | `${SEED_ADMIN_PASSWORD}` (опционально, только секрет; по умолчанию `admin` — **сменить на проде**) |
+| `SEED_ADMIN_EMAIL` | sklad-api | `${SEED_ADMIN_EMAIL}` (опционально) |
+| `SEED_MANAGER_USERNAME` | sklad-api | `${SEED_MANAGER_USERNAME}` (опционально; по умолчанию `manager`) |
+| `SEED_MANAGER_PASSWORD` | sklad-api | `${SEED_MANAGER_PASSWORD}` (опционально, только секрет; по умолчанию `manager` — **сменить на проде**) |
+| `SEED_MANAGER_EMAIL` | sklad-api | `${SEED_MANAGER_EMAIL}` (опционально) |
 | `Media__StoragePath` | sklad-api, shop-api | `/app/storage` |
 | `DOTNET_GCHeapHardLimit` | sklad-api, shop-api | `0x10000000` |
 | `PORT` | shop-ssr | `4000` |
 | `INTERNAL_API_URL` | shop-ssr | `http://clientX-shop-api:8080` |
-| `SERVER_ORIGIN` | shop-ssr | публичный адрес витрины (`https://…` при домене) |
-| `PUBLIC_ORIGIN` | shop-ssr | то же |
+| `SERVER_ORIGIN` | shop-ssr | собственный адрес SSR-сервера (`http://127.0.0.1:4000` локально или внутренний адрес в сети) |
+| `PUBLIC_ORIGIN` | shop-ssr | публичный origin витрины (`https://x01.x-01.ru`): используется для canonical, OpenGraph, JSON-LD, `Sitemap:` в `robots.txt` и абсолютных URL в `sitemap.xml` |
+| `SEO_PROFILE_PATH` | shop-ssr | путь к runtime JSON-профилю SEO внутри контейнера (для клиента — `/app/config/seo-profile.json`); если не задан или файл отсутствует — читается встроенный `seo-profile.default.json` |
 | `NG_ALLOWED_HOSTS` | shop-ssr | `домен,127.0.0.1,localhost` |
 | `NODE_OPTIONS` | shop-ssr | `--max-old-space-size=256` |
 
 Важно:
 
+- **SEO-профиль и публичный origin витрины** настраиваются в runtime — см. § 6.1.
 - **`http://docker.internal` не использовать.** Проверено 2026-12-15: имя не резолвится (`NXDOMAIN`) и на хосте, и в контейнере. Рабочий адрес — `http://host.docker.internal:11434` + `extra_hosts: ["host.docker.internal:host-gateway"]` (уже так в `client1.yml`). Если нужно именно `docker.internal`, добавить алиас в `/etc/hosts` контейнера — но это лишняя сущность.
 - Npgsql не понимает `TrustServerCertificate`, `Max Pool Size`, `Server=…,1433` из MS SQL-строки. Переписать полностью; `Maximum Pool Size` — правильный ключ.
 - `Whisper__Endpoint` без завершающего слэша.
 - `Whisper__Required=true` не ставить: без Whisper остальной API должен работать.
 - `Embedding__Dimensions=1024` жёстко связано с `bge-m3`; при смене модели меняется и размерность, и DDL `vector(1024)`.
+
+### 6.1 Настройка SEO и специализации витрины под клиента (PUBLIC_ORIGIN + SEO_PROFILE_PATH)
+
+Обязательный порядок при развёртывании нового клиента:
+
+1. **Создать JSON-профиль клиента** в каталоге клиента:
+   `/mnt/data/x01-platform/clients/client_<id>/seo-profile.json`.
+   Обязательные поля: `brandName`, `nicheTitle`, `nicheDescription`, `schemaOrgType`,
+   `footerAboutText`, `platformTagline`; `keywords` — массив ключевых фраз
+   (рекомендуется). За основу взять `wsv3/apps/x01/seo-profile.example.json`: в нём
+   есть `_readme` (пояснение, т.к. JSON не поддерживает комментарии) и готовые
+   пресеты в `examples` для ниш «корпусная мебель на заказ», «ламинат и напольные
+   покрытия», «мягкая мебель (диваны/кровати)», «мебельная фурнитура и
+   столешницы». Скопировать выбранный пресет в корневые поля файла клиента;
+   служебные поля `_readme` и `examples` рантайм игнорирует.
+2. **Смонтировать профиль в контейнер `x01-ssr`** (в текущем compose — сервис
+   `clientX-shop-ssr` / `x01-shop-ssr`) как `/app/config/seo-profile.json`, задать
+   `SEO_PROFILE_PATH=/app/config/seo-profile.json` и публичный `PUBLIC_ORIGIN`:
+
+   ```yaml
+   x01-shop-ssr: # контейнер SSR (x01-ssr)
+     environment:
+       - PUBLIC_ORIGIN=https://client.example
+       - SEO_PROFILE_PATH=/app/config/seo-profile.json
+     volumes:
+       - ../clients/client_<id>/seo-profile.json:/app/config/seo-profile.json:ro
+   ```
+
+   Путь `../clients/...` указан относительно `/mnt/data/x01-platform`; если compose
+   лежит в другом каталоге, использовать путь относительно файла compose или
+   абсолютный. **Пересборка образа не требуется:** профиль читается при старте и
+   перечитывается по `mtime`; после замены файла достаточно перезапустить или
+   пересоздать контейнер SSR.
+3. **Проверить после запуска:**
+   - `curl -s https://<домен>/api/seo-profile` возвращает профиль клиента;
+   - `curl -s https://<домен>/` содержит `brandName`/`nicheTitle` в `<title>`,
+     `<h1>`, подвале и нужный `schemaOrgType` в JSON-LD;
+   - `curl -s https://<домен>/robots.txt` и `/sitemap.xml` отдают `200`, а URL
+     внутри начинаются с `PUBLIC_ORIGIN`.
+
+Переменные и ограничения:
+
+- **`PUBLIC_ORIGIN`** — публичный origin витрины со схемой и доменом
+  (`https://client.example`, без завершающего `/`). Обязателен в production:
+  используется для `canonical`, OpenGraph, JSON-LD, `Sitemap:` в `robots.txt` и
+  `<loc>` в `sitemap.xml`. При смене домена обновить и перезапустить SSR.
+- **`SEO_PROFILE_PATH`** — путь к JSON-профилю внутри контейнера
+  (`/app/config/seo-profile.json`). Если переменная не задана, файл отсутствует или
+  содержит битый JSON — витрина использует встроенный `seo-profile.default.json`
+  (корпусная мебель, `FurnitureStore`).
+- **Caddy витрины** должен направлять `/api/seo-profile` в SSR (текущая схема:
+  `/api/shop/*` → `clientX-shop-api`, остальное → `clientX-shop-ssr`).
+- **`server.ts`** читает `SEO_PROFILE_PATH` и отдаёт профиль также через
+  `GET /api/seo-profile` для клиентского роутинга Angular.
+
+Шпаргалка `schemaOrgType` для типовых ниш:
+
+| Ниша | `schemaOrgType` |
+|---|---|
+| Корпусная мебель, мебель на заказ, диваны и кровати | `FurnitureStore` |
+| Ламинат, напольные покрытия, товары для дома | `HomeGoodsStore` |
+| Мебельная фурнитура, комплектующие, столешницы | `HardwareStore` |
 
 ---
 
@@ -419,10 +495,54 @@ docker exec -i x01-postgres psql -U postgres -d db_client1_hr -v ON_ERROR_STOP=1
 ```
 
 - `create-database.sql` идемпотентен, по умолчанию создаёт `db_client1` / `db_client1_hr` (имя переопределяется `-v db_name`).
-- `create-tables.sql` основной базы рассчитан на **чистую** базу (без `IF NOT EXISTS`); повторно не запускать на непустой схеме.
+- `create-tables.sql` основной базы рассчитан на **чистую** базу (без `IF NOT EXISTS`); повторно не запускать на непустой схеме. Изменения модуля ревизий и остатков уже включены в `create-*.sql` (чистая база).
 - `CREATE EXTENSION vector` требует суперпользователя — выполняется здесь под `postgres`.
 - Схема — `public`, не `dbo`.
-- `db/pg_sklad_v4_1/README.md` содержит устаревшую фразу «C#-запросы остаются T-SQL» — фактически порт уже сделан (см. § 15).
+- **Уже развёрнутая БД** (dev `sklad_v4_1` или ранее созданный `db_client1`): применить идемпотентную миграцию `migrate_revisions_stock.sql` — колонки `Ревизия.СкладId/UETR/Comment`, `seq_НомерРевизии`, nullable `Приход.ПоставщикId` / `Расход.КлиентId` с CHECK `Type = 5`, индексы, триггеры закрытого периода `51015`/`51016`, `vw_ОстаткиПоСкладам`, backfill исторических `REV-AUD-A0..A4` на склад 1:
+
+```bash
+docker exec -i x01-postgres psql -U postgres -d db_client1 -v ON_ERROR_STOP=1 \
+  -f - < db/pg_sklad_v4_1/migrate_revisions_stock.sql
+```
+
+- **Доступ к контрагентам (2026-12-18).** В `create-*.sql` уже включены таблица
+  `НастройкиКонтрагентов` и CI-индексы (итого 28 таблиц, 60 индексов). Для
+  уже развёрнутой БД сначала выполнить read-only префлайт дублей, затем
+  идемпотентную миграцию:
+
+```bash
+docker exec -i x01-postgres psql -U postgres -d db_client1 -v ON_ERROR_STOP=1 \
+  -f - < db/pg_sklad_v4_1/preflight_counterparty_duplicates.sql
+docker exec -i x01-postgres psql -U postgres -d db_client1 -v ON_ERROR_STOP=1 \
+  -f - < db/pg_sklad_v4_1/migrate_counterparty_settings.sql
+docker exec -i x01-postgres psql -U postgres -d db_client1_hr -v ON_ERROR_STOP=1 \
+  -f - < db/pg_sklad_v1_hr/migrate_roles.sql
+```
+
+  `migrate_counterparty_settings.sql` создаёт singleton-таблицу
+  `НастройкиКонтрагентов` (`Id = 1`: `РазрешитьКлиентов`,
+  `РазрешитьПоставщиков`, по умолчанию **`true`**) и функциональные уникальные
+  индексы `UX_Клиент_Псевдоним_CI` / `UX_Поставщик_Название_CI` по
+  `lower(btrim(...))`. При исторических дублях миграция не падает: выводит
+  `NOTICE` и делает частичный индекс для новых записей (`Id > max(Id)`);
+  после ручного разбора дублей повторный запуск заменяет его полным.
+  `migrate_roles.sql` создаёт в `AspNetRoles` роли `Администратор` и
+  `Кладовщик`; учётные записи и назначение ролей (`AspNetUserRoles`) — отдельно,
+  пароли в git не кладём.
+  **Замечание (2026-12-18):** при старте `SkladApi` `IdentitySeedService`
+  идемпотентно проверяет роли и создаёт учётные записи по умолчанию
+  `admin`/`admin` и `manager`/`manager`, если нет пользователей с
+  соответствующей ролью (переопределение — `SEED_ADMIN_*` / `SEED_MANAGER_*`).
+  Новых DDL-миграций нет: `Сотрудник` для новых учёток создаётся приложением
+  автоматически. Парольная политика Identity: минимум 4 символа (остальные
+  требования отключены).
+
+  **Порядок выката доработки «контрагенты»:** бэкап обеих БД (§ 11) →
+  префлайт и `migrate_counterparty_settings.sql`, `migrate_roles.sql` →
+  сборка/деплой `SkladApi` и перезапуск `clientX-sklad-api` →
+  сборка/деплой `dist/admin` (`nx run skladX01_v0:build --skip-nx-cache`) →
+  smoke § 10 (переключатели, `403` кладовщику при выключенном флаге,
+  `409` на дубль, записи в `AuditLog`).
 
 ### 7.2 Роль приложения и права
 
@@ -455,6 +575,8 @@ ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
 ```
 
 Повторить для `db_client1_hr`. `CREATE` на схеме не обязателен для рантайма (`Database.Migrate()` в коде нет), но `init-clients.sh` его выдаёт — не расширять без необходимости.
+
+Новая последовательность `seq_НомерРевизии` покрывается `GRANT USAGE, SELECT ON ALL SEQUENCES`; триггерные функции ревизий (`TF_Движение_ЗакрытыйПериод`, `TF_Ревизия_Удаление`) — `GRANT EXECUTE ON ALL FUNCTIONS`.
 
 ### 7.3 Миграция данных MS SQL → PG
 
@@ -501,17 +623,19 @@ docker run --rm --network x01-net \
 
 Что делает скрипт: конвертирует `BIT → bool`, `DATETIME/DATETIME2 → timestamptz (UTC)`, `UNIQUEIDENTIFIER → uuid`, `VARBINARY(4096) → vector(1024)`; грузит в топологическом порядке FK; два self-FK (`ГруппаНоменклатуры`, `КатегорииСайта`) — в два шага; отключает пользовательские триггеры на время заливки; синхронизирует identity-последовательности и `seq_НомерСделки*`. Повторный запуск идемпотентен: чистит целевые таблицы и заливает заново.
 
+**Совместимость с 28-табличной схемой:** `НастройкиКонтрагентов` — PG-only таблица, скрипт не требует её наличия в MS SQL и не очищает singleton-строку; в `verify_migration.py` она проверяется отдельно (`Id = 1`, boolean-флаги). Новые PG-only колонки `Ревизия.СкладId/UETR/Comment` обрабатываются автоматически: `СкладId` заполняется первым складом (таблица `Склад` уже загружена по FK), `UETR` получает `DEFAULT gen_random_uuid()`, `Comment` — `NULL`; хеши и сверка используют только общие колонки, а `verify` отдельно проверяет заполненность/уникальность `UETR` и наличие `СкладId`. Обновлённые `migrate_from_mssql.py` и `verify_migration.py` лежат в `/mnt/developer/postgres-dev/`; перед запуском на сервере скопировать их в `/mnt/data/x01-platform/migrate/`.
+
 ### 7.4 Сверка
 
 `verify_migration.py` проверяет:
 
-- количество строк по 27 + 10 таблицам;
-- построчный SHA-256;
+- количество строк по 27 таблицам из MS SQL и 10 таблицам HR; PG-only `НастройкиКонтрагентов` и новые колонки `Ревизия` проверяются отдельно;
+- построчный SHA-256 по общим колонкам;
 - контрольные суммы финансов/остатков и представлений;
 - min/max дат (перевод в UTC);
 - непустые `vector(1024)` и совпадение выборки векторов;
 - работоспособность HNSW-поиска;
-- синхронизацию identity и `seq_НомерСделки*`;
+- синхронизацию identity, `seq_НомерСделки*` и стартовое состояние `seq_НомерРевизии`;
 - отсутствие FK-сирот.
 
 Дополнительно — проверка регистрозависимых UNIQUE (MSSQL был `CI`):
@@ -530,7 +654,8 @@ GROUP BY 1 HAVING count(*) > 1;
 - **`sa` отключён** — не использовать `MSSQL_SA_PASSWORD` для миграции; `srv_admin`/`app_client1`.
 - **Коллация `C.utf8`** — регистрозависима, в отличие от `Cyrillic_General_CI_AS`. Поиск в приложении уже использует `ILIKE`/`lower()`; уникальность текстовых полей — проверить (§ 7.4).
 - **Часовой пояс.** `DATETIME` переводится в UTC; отображение — по `TZ` контейнера. Не смешивать локальное и UTC в отчётах.
-- **Последовательности.** После миграции проверить `setval` для `seq_НомерСделки`, `seq_НомерСделкиПоставщика` и identity; иначе новые номера начнутся с 1.
+- **Последовательности.** После миграции проверить `setval` для `seq_НомерСделки`, `seq_НомерСделкиПоставщика`, `seq_НомерРевизии` и identity; иначе новые номера начнутся с 1.
+- **Закрытый период ревизий.** После `migrate_revisions_stock.sql` исторические `REV-AUD-A*` (`Status = 3`) закрывают склад 1 по `2024-01-20`: любые INSERT/UPDATE/DELETE по `Приход`/`Расход` склада 1 с датой (UTC) ≤ `2024-01-20` отклоняются триггером (`51015` → API `400`). Новые завершённые ревизии закрывают свой склад по `DateEnd`. Для служебной правки/удаления старых движений триггеры отключаются только в транзакции под суперпользователем; удаление завершённой ревизии с проводками `Type = 5` блокирует `TR_Ревизия_Удаление` (`51016`).
 - **`__EFMigrationsHistory`.** DDL вставляет 2 строки; миграция должна оставить их согласованными с `AspNet*`.
 - **Векторы.** Если в источнике есть пустые/битые `VARBINARY`, `verify` покажет; при необходимости — backfill эмбеддингов через `bge-m3`.
 
@@ -595,8 +720,8 @@ docker build -f build/images/shop-ssr/Dockerfile  -t x01-shop-ssr:$TAG  -t x01-s
 3. **Архив данных MS SQL.** `mssql-data` (308 МБ) — в `/mnt/data/x01-platform/backups/mssql-<дата>.tar.gz` или оставить bind до приёмки.
 4. **Хост.** `docker network create x01-net` (если нет), создать каталоги, `chown 999:999 pg-data`, `chown 1654:1654 storage/clientX`, добавить `POSTGRES_PASSWORD` в `.env`, `docker system prune -f`, `docker pull` с digest.
 5. **Base.** Добавить `postgres` и `whisper` в `docker-compose.base.yml` (mssql пока оставить), `docker compose --env-file .env -f docker-compose.base.yml up -d postgres whisper`; дождаться `healthy`.
-6. **DDL.** Скопировать `db/` и `migrate/`; выполнить § 7.1; создать роль и права § 7.2.
-7. **Миграция.** Выполнить § 7.3; `verify_migration.py` § 7.4; проверить последовательности и дубли.
+6. **DDL.** Скопировать `db/` и `migrate/`; выполнить § 7.1; создать роль и права § 7.2. Для уже существующей базы (не чистый cutover) дополнительно применить `migrate_revisions_stock.sql`.
+7. **Миграция.** Выполнить § 7.3; `verify_migration.py` § 7.4; проверить последовательности (включая `seq_НомерРевизии`) и дубли.
 8. **Артефакты.** Пересобрать backend/frontend § 8; прогнать гейт `find`; `rsync` на сервер.
 9. **Образы.** Собрать с `${IMAGE_TAG}`; обновить `clients/client1.yml` (Npgsql-строки, `Whisper__*`, `IMAGE_TAG`); `docker compose --env-file .env -f clients/client1.yml up -d`.
 10. **Smoke** § 10; убедиться, что `/api/health` показывает PostgreSQL и `whisper.available=true`.
@@ -627,10 +752,27 @@ curl -s -m 600 -F file=@sample.wav \
 | `docker ps` | `x01-postgres`, `x01-whisper` — `healthy`; клиентские — `healthy` |
 | `curl :8081/api/health` | `db` содержит `PostgreSQL`, `whisper.configured=true`, `whisper.available=true` |
 | `curl :8081/api/llm/status` | `local.available=true`, `state=local`, модель `gemma4:e4b` |
+| `curl ':8081/api/stock?warehouseId=1'` без cookie | `401`; с cookie staff — `200`, массив остатков (`складId`, `номенклатураId`, `код`, `название`, `единица`, `остаток`) |
+| `curl :8081/api/revisions` без cookie | `401`; с cookie staff — `200`, исторические `REV-AUD-A0..A4` с `складId=1` |
+| Открыть `/revisions` и `/stock` в UI | без входа — редирект на `/login?returnUrl=...`; после входа staff страницы загружаются; «Печать ведомости» открывает `revision-sheet`; закрытый склад по дате даёт `400` с текстом `51015` |
+| Публичный белый список API | `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`, `GET /api/health`, `GET /api/llm/status` — доступны без входа (`me` — `401` без cookie); остальные `/api/*` анонимно — `401` (например `/api/clients`, `/api/nomenclature/quick-search`, `/api/warehouses`, `/api/audit/invoice/1`, `/api/references/types`, `/api/storefront/categories`, `/api/llm/settings`) |
+| Публичные страницы SPA | `GET /login` и `GET /help` открываются без входа; `/clients`, `/stock`, `/admin/users` без входа — редирект на `/login?returnUrl=...` |
+| Вход и меню по ролям | после входа кладовщик видит «Клиенты/Поставщики/Ревизии/Остатки/Справка» без меню «Админ»; администратор видит полное меню; после выхода — возврат на `/login` |
+| `curl :8081/api/counterparties/permissions` без cookie | `401`; после входа админом — все права `true`; кладовщиком — `можноРедактировать* = false` |
+| Админ в `/admin/counterparties` | два переключателя сохраняются (`PUT .../settings`), пишутся в `AuditLog` |
+| Кладовщик: `POST /api/clients` / `POST /api/suppliers` | `201` при включённом флаге, `403` при выключенном; `PUT` — всегда `403` |
+| `POST` дубля контрагента (другой регистр/пробелы) | `409`, запись не создана |
+| Первый старт API без пользователей | созданы роли и `admin`/`admin`, `manager`/`manager` (или из `SEED_*`), вход под ними `200`; повторный рестарт — дублей и перезаписи паролей нет |
+| `GET :8081/api/users`, `/api/references/types`, `/api/audit/invoice/1`, `/api/storefront/categories` админом / кладовщиком | `200` / `403`; `PUT /api/llm/settings`, `POST /api/llm/test` кладовщиком — `403`, анонимом — `401` |
+| `PUT /api/clients/{id}` кладовщиком / админом | кладовщик `403`; админ `200` (создание по флагу — `201`) |
+| `POST :8081/api/recognition/transcribe` анонимом / staff | аноним `401`; staff: `200 {"text":""}` на тишине, `400` без файла, `415` на webm |
+| `/admin/users`: создание, роль, пароль, блокировка | `POST /api/users` `201`; `PUT .../role` и `.../status`, `POST .../reset-password` `200`; запреты себя/последнего админа `400`; операции в `AuditLog` (`EntityType=User`) |
+| `/api/revisions` и `/api/stock` анонимом / кладовщиком / админом | аноним `401`; кладовщик и админ: `GET /api/revisions`, `GET /api/stock?warehouseId=1` → `200`, создание черновика, `PATCH .../lines/{id}`, `POST .../refresh` → `201/200`; неизвестная роль `403` |
+| `POST /api/revisions/{code}/complete` | админ `200`; кладовщик `403`; аноним `401`; в UI `/revisions/:code` у кладовщика кнопка «Завершить ревизию» `disabled` с подсказкой «Завершение ревизии и закрытие периода доступно только администратору» |
+| Безопасность prod | **сменить дефолтные пароли `admin`/`manager`** через `/admin/users` или задать свои `SEED_*`; после первого входа убрать `SEED_ADMIN_PASSWORD`/`SEED_MANAGER_PASSWORD` из окружения |
 | `curl http://10.42.0.100/` | `200`, SSR-HTML |
 | `curl http://10.42.0.100/no-such-page` | `404` (не `200`) |
 | `curl http://10.42.0.100:8081/` | `200`, SPA |
-| `POST :8081/api/recognition/transcribe` | `200 {"text":""}` на тишине; `400` без файла; `415` на webm |
 | `getent hosts x01-whisper` из `client1-sklad-api` | резолвится |
 | `find` по publish § 8.1 | пусто |
 | `pg_dump` + `pg_restore --list` | дамп читается, список объектов непустой |
@@ -738,7 +880,7 @@ docker compose --env-file .env -f clients/client1.yml up -d
 
 - `caddy_data` хранит сертификаты; при пересоздании не удалять.
 - После правки глобальных опций Caddy — `docker compose ... restart caddy`; после правки `clients/*.caddy` — `docker exec x01-caddy caddy reload --config /etc/caddy/Caddyfile`.
-- `UseHttpsRedirection` в `SkladApi` при TLS на Caddy: добавить `UseForwardedHeaders` (`X-Forwarded-Proto`) или убрать редирект. Иначе приложение видит `http`, и Secure-cookie/абсолютные ссылки могут быть неверными. Это код-изменение, не только ops.
+- `UseForwardedHeaders` (`X-Forwarded-For/Proto`) уже включён в `SkladApi` перед `UseHttpsRedirection`/аутентификацией — за Caddy приложение видит `https` и выставляет Secure-cookie; порт 8081 при этом должен быть закрыт снаружи (только прокси).
 - `SERVER_ORIGIN`/`PUBLIC_ORIGIN`/`NG_ALLOWED_HOSTS` у SSR обновить на `https://…` при смене адреса, иначе абсолютные ссылки и проверка `Host` сломаются.
 
 ---
@@ -749,7 +891,8 @@ docker compose --env-file .env -f clients/client1.yml up -d
 |---|---|
 | Ollama `0.0.0.0:11434` без аутентификации | ограничить firewall: разрешить `127.0.0.1` и `172.18.0.0/16` (docker bridge), закрыть LAN/WAN |
 | Админка `:8081` по HTTP | перевести на HTTPS (поддомен) и закрыть 8081 снаружи; пароли не должны ходить открытым текстом |
-| Swagger включён в Production | отключить/закрыть (`UseSwagger` под `IsDevelopment`) |
+| Дефолтные `admin`/`admin`, `manager`/`manager` | **обязательно сменить на проде** после первого входа (или задать свои `SEED_ADMIN_*`/`SEED_MANAGER_*`); не оставлять дефолтные пароли |
+| Swagger в Production | отключён в `Program.cs` (`UseSwagger`/`UseSwaggerUI` только при `IsDevelopment`); проверить, что `/swagger` в prod отвечает `404` |
 | `ShopApi` CORS `AllowAnyOrigin` | ограничить доменом витрины, если появятся чувствительные методы |
 | MS SQL `1433` | уже только `127.0.0.1`; после декоммиссии закрыть |
 | `.env` | 0600, owner `ks34`, не в git |
@@ -772,7 +915,6 @@ Ops-агент контура `03_APP_STACK` при выкатке на `10.42.0
 | `_hubx01/templates/client.caddy.template.*` | проверить маршруты/порты, IP-режим |
 | `_hubx01/ADD_CLIENT_SKILL.md` | создание БД/логинов/бэкапов MS SQL (`DENY VIEW ANY DATABASE`, `srv_backup`) |
 | `SkladNew/docs/help/deploy.md` | `Models/ggml-base.bin`, `Whisper:ModelPath` |
-| `SkladNew/db/pg_sklad_v4_1/README.md` | фраза «C#-запросы остаются T-SQL» — уже неверна |
 | `SkladNew/SkladX01/README.md` | обновлён (PG + Whisper), проверить ссылки на MS SQL |
 | `dist/sklad` | пустой leftover — удалить |
 | `build/apps/*/appsettings.example.json` | не должен попадать в runtime-образ |
@@ -783,6 +925,10 @@ Ops-агент контура `03_APP_STACK` при выкатке на `10.42.0
 ## 16. `[PLANNED]` Этап Identity (v1.1)
 
 - **Уже есть:** таблицы `AspNet*` и `__EFMigrationsHistory` в `db_clientX_hr` (10 таблиц, 8 FK, 22 индекса, 2 записи миграций); `SkladApi` использует `HRContext` + ASP.NET Identity.
+- **Сделано в рамках доработки контрагентов (2026-12-18):** минимальный cookie-вход ASP.NET Identity (`POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`), роли `Администратор`/`Кладовщик` (`db/pg_sklad_v1_hr/migrate_roles.sql`), для `/api/*` без HTML-редиректов (`401`/`403`); права на создание/редактирование контрагентов и настройки доступа. Полноценный SSO/OIDC — по-прежнему в плане v1.1.
+- **Сделано в доработке пользователей (2026-12-18):** `IdentitySeedService` при старте создаёт роли и учётные записи по умолчанию `admin`/`admin`, `manager`/`manager` (переопределение `SEED_ADMIN_*`/`SEED_MANAGER_*`, идемпотентно, без перезаписи паролей), парольная политика `RequiredLength=4`; `UsersController` (`[Authorize(Roles="Администратор")]`): `GET/POST /api/users`, `PUT /api/users/{id}/role`, `POST /api/users/{id}/reset-password`, `PUT /api/users/{id}/status`, запреты снятия роли с себя/последнего админа и самоблокировки (`400`), аудит `EntityType=User`; UI `/admin/users` (таблица, создание, сброс пароля, переключатели роли/статуса) и справка `/help#users`.
+- **Сделано в доработке прав ревизий (2026-12-18):** `/api/revisions` и `/api/stock` закрыты `[Authorize(Roles="Администратор,Кладовщик")]` (`401` аноним, `403` неизвестная роль); `POST /api/revisions/{code}/complete` — только `Администратор` (`403` кладовщику); черновики, ввод факта, строки, пересчёт и печать доступны обеим ролям. В UI `/revisions/:code` у кладовщика кнопка «Завершить ревизию» `disabled` с подсказкой; справка `/help#revisions` и README обновлены. DDL/переменных окружения не менялось — требуется только пересборка/деплой `SkladApi` и `dist/admin`.
+- **Сделано в доработке строгой авторизации (2026-12-19):** весь `SkladApi` закрыт ролями, публичный белый список — только `AuthController` (`login`/`logout`/`me`), `HealthController`, `GET /api/llm/status`; `AuditController` — только `Администратор`; операционные контроллеры (`КлиентController`, `ПоставщикController`, `NomenclatureController` чтение/поиск, `RecognitionController`, `СкладController`, `RevisionController`, `StockController`, `CounterpartySettingsController.permissions`, SignalR `/hubs/parsing`) — staff (`Администратор`/`Кладовщик`); админские действия (запись номенклатуры, эмбеддинги, фото, справочники, LLM settings/test, витрина/категории, пользователи, настройки контрагентов, завершение ревизии) — `403` кладовщику. Добавлены `AuthorizationMatrixTests` (рефлексия по всем действиям), фронтенд `authGuard`/`adminGuard`, `401`-интерцептор с `returnUrl`, скрытие меню по ролям; обновлены README/справка/манифест. `migrate_from_mssql.py`/`verify_migration.py` совместимы с 28-табличной схемой (`НастройкиКонтрагентов` и PG-only поля `Ревизия`).
 - **План:** вынести аутентификацию/SSO в отдельный сервис (или OIDC-провайдер), добавить маршруты в Caddy (`/auth/*` или поддомен), определить схему токенов/куки, миграцию пользователей.
 - **Не делать:** повторно создавать `db_clientX_hr` и Identity-таблицы; они уже есть.
 - **Предусловия:** TLS (куки/токены), решение по SSO, обновление `clientX.yml` и Caddy.
@@ -802,6 +948,19 @@ Ops-агент контура `03_APP_STACK` при выкатке на `10.42.0
 | 2026-12-13 | v0.9 | Первичный стенд на MS SQL: Caddy, `x01-mssql`, три контейнера client1, бэкап, cron |
 | 2026-12-15 | v1.0 (манифест) | Зафиксирован целевой состав PG + Whisper; аудит стенда; выявлены блокеры: HTTPS для голоса, пересборка артефактов, миграция, бэкап PG, `POSTGRES_PASSWORD`, `x01-net` external, `docker.internal` → `host.docker.internal` |
 | 2026-12-15 | v1.0 (решения) | Принято: TLS — два сценария (SSH-туннель на `localhost` для IP-теста; публичный домен + Let's Encrypt для продакшена); `WHISPER__TTL=600`; MS SQL после cutover — `docker stop` и резерв 7 дней (`.bak` + `mssql-data`); в этой итерации меняется только `DEPLOY_MANIFEST.md`, эксплуатационные файлы — в Known drift |
+| 2026-12-18 | v1.0 (ревизии) | Модуль «Ревизия и остатки» (вариант B): идемпотентная миграция `migrate_revisions_stock.sql` (склад в ревизии, `UETR`, `seq_НомерРевизии`, nullable контрагенты и CHECK `Type = 5`, индексы, триггеры закрытого периода `51015`/`51016`, `vw_ОстаткиПоСкладам`, backfill `REV-AUD-A0..A4` на склад 1); API `/api/revisions` и `/api/stock`; UI `skladX01_v0` (`/revisions`, `/revisions/:code`, `/stock`) и печать `revision-sheet`; тесты backend/frontend; документация обновлена |
+| 2026-12-18 | v1.0 (справка, `wsv3`) | Справка по операциям в `/help`: `7af6014` — поставщики и ссылки `/help#suppliers`; `958c3ee` — клиенты, сводка и ссылки `/help#clients` (ранее `7752c6e` — ревизии/остатки) |
+| 2026-12-18 | v1.0 (контрагенты, `SkladNew`) | `efaf1c1`: миграции `migrate_counterparty_settings.sql` (+ read-only `preflight_counterparty_duplicates.sql`) и `migrate_roles.sql`; `create-tables.sql`/`create-indexes.sql` (28 таблиц, 60 индексов); API: `POST/PUT /api/clients`, `POST/PUT /api/suppliers` (админ всегда, кладовщик — только `POST` по флагу, `PUT` только админ; `409` на дубли `lower(btrim(...))`), `GET/PUT /api/counterparties/settings`, `GET /api/counterparties/permissions`, `POST /api/auth/login|logout`, `GET /api/auth/me`; аудит `Create/Update`; тесты `CounterpartyEndpointTests`; README обновлены |
+| 2026-12-18 | v1.0 (контрагенты, `wsv3`) | `e1b5c6d`: страницы `/login`, `/admin/counterparties` (два переключателя «Разрешить кладовщику создавать поставщиков/клиентов»), кнопки «Новый клиент»/«Новый поставщик» и модальные формы, «Редактировать» в карточках только админу, скрытие кнопок по `/api/counterparties/permissions`, обработка `400/401/403/409`, тесты и README; справка `/help` обновлена |
+| 2026-12-18 | v1.0 (пользователи, `SkladNew`) | `35d232c`: `IdentitySeedService` (роли, `admin`/`admin`, `manager`/`manager`, переопределение `SEED_ADMIN_*`/`SEED_MANAGER_*`, идемпотентность, `LogError` без падения старта), `IdentityOptions.Password` (минимум 4, остальные требования off), `EmployeeCardService` (авто-`Сотрудник`, опциональный `СотрудникId`), `UsersController`/`UserAdminService` (`/api/users`, смена роли, сброс пароля, блокировка через `LockoutEnd`), запреты self/last-admin (`400`), аудит `EntityType=User` с `EntityId=СотрудникId`; тесты `UserAdminTests`; README обновлены. **На проде сменить дефолтные пароли `admin`/`manager`** |
+| 2026-12-18 | v1.0 (пользователи, `wsv3`) | `312aa08`: `/admin/users` (таблица, создание через `POST /api/users`, модальный сброс пароля, переключатели роли/статуса, запрет действий над собой), пункт «Пользователи» в меню только администратору, сервис `users.service.ts`, стили и тесты, справка `/help#users`, README |
+| 2026-12-18 | v1.0 (права ревизий, `SkladNew`) | `5ef28de`: `RevisionController` и `StockController` — `[Authorize(Roles="Администратор,Кладовщик")]`, явные проверки staff (`401`/`403`), `Complete` — `[Authorize(Roles="Администратор")]` (`403` кладовщику, сообщение о закрытии периода); `AppRoles.AdminOrStorekeeper`; матрица прав и рефлексия атрибутов в `RevisionEndpointTests` (аноним/кладовщик/админ/неизвестная роль); README |
+| 2026-12-18 | v1.0 (права ревизий, `wsv3`) | `8b2bf13`: `revision-page` проверяет роль через `AuthService`; кнопка «Завершить ревизию» у кладовщика `disabled` с подсказкой «Завершение ревизии и закрытие периода доступно только администратору», guard в `complete()`; обработка `401` на страницах ревизий/остатков (`accessErrorMessage`); справка `/help#revisions` о ролях, тесты (`revision-page`, `revisions-page`, `stock-page`, `help`) и README |
+| 2026-12-19 | v1.0 (строгая авторизация, `SkladNew`) | `56439b7`: закрыты все контроллеры и SignalR-хаб по матрице: публичный белый список (`AuthController`, `HealthController`, `GET /api/llm/status`), staff-роли для склада/ревизий/контрагентов/номенклатуры/распознавания, только администратор для аудита, LLM, справочников, витрины, записи номенклатуры и фото; `AuthorizationMatrixTests` (298 тестов); `UseForwardedHeaders` за Caddy, Swagger только Development; README обновлён |
+| 2026-12-19 | v1.0 (строгая авторизация, `wsv3`) | `4b9b915`: `AuthStateService`, `AuthService.ensureLoaded()`, `authGuard`/`adminGuard`, `401`-интерцептор с `returnUrl` и проверкой внутреннего пути, скрытие рабочих ссылок без входа и всего меню «Админ» без роли администратора; публичны только `/login` и `/help`; тесты guard/interceptor/меню/справки; README обновлён |
+| 2026-12-19 | v1.0 (миграция PG) | `migrate_from_mssql.py`/`verify_migration.py` обновлены под 28 таблиц: PG-only `НастройкиКонтрагентов` (singleton `Id=1`) и колонки `Ревизия.СкладId/UETR/Comment`, хеши по общим колонкам, проверка `seq_НомерРевизии`; скрипты синхронизированы с `/mnt/developer/postgres-dev/` (копировать на сервер в `/mnt/data/x01-platform/migrate/`) |
+| 2026-12-21 | v1.0 (SEO, `wsv3`) | Витрина `x01`: title/description/OpenGraph/canonical, JSON-LD (`Organization`/`FurnitureStore`, `SoftwareApplication`, `Product`/`Offer`), SSR-маршруты `/robots.txt` и динамический `/sitemap.xml`, runtime-профиль ниши `SEO_PROFILE_PATH` (`seo-profile.default.json`, `seo-profile.example.json`) и `GET /api/seo-profile`; `skladX01_v0`: `noindex, nofollow`, `robots.txt`, описание платформы на `/login`; манифест дополнен `PUBLIC_ORIGIN` и `SEO_PROFILE_PATH` |
+| 2026-12-21 | v1.0 (SEO-профиль клиента) | Шаблон `wsv3/apps/x01/seo-profile.example.json` с примерами для корпусной мебели, ламината, мягкой мебели, фурнитуры/столешниц; в манифест добавлен § 6.1 «Настройка SEO и специализации витрины под клиента (PUBLIC_ORIGIN + SEO_PROFILE_PATH)»: путь `/mnt/data/x01-platform/clients/client_<id>/seo-profile.json`, монтирование в `x01-ssr` как `/app/config/seo-profile.json`, шпаргалка `schemaOrgType` |
 | — | v1.0 (переход) | Ожидает выполнения § 9; после приёмки обновить статус и § 2 |
 | — | v1.1 | `[PLANNED]` Identity |
 | — | v1.2 | `[PLANNED]` Mail |

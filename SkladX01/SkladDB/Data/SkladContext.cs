@@ -39,6 +39,7 @@ public class SkladContext : DbContext
         Set<ЗначениеВитринногоАтрибута>();
     public DbSet<Клиент> Клиенты => Set<Клиент>();
     public DbSet<Поставщик> Поставщики => Set<Поставщик>();
+    public DbSet<НастройкиКонтрагентов> НастройкиКонтрагентов => Set<НастройкиКонтрагентов>();
     public DbSet<Склад> Склады => Set<Склад>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
 
@@ -158,6 +159,17 @@ public class SkladContext : DbContext
             entity.Property(e => e.DateStart).HasColumnType("date");
             entity.Property(e => e.DateEnd).HasColumnType("date");
             entity.Property(e => e.DateCreated).HasColumnType("timestamptz").HasDefaultValueSql("now()");
+            entity.Property(e => e.UETR).HasDefaultValueSql("gen_random_uuid()");
+            entity.Property(e => e.Comment).HasMaxLength(1000);
+            entity.HasIndex(e => e.UETR).IsUnique();
+            entity.HasOne(e => e.Склад)
+                .WithMany()
+                .HasForeignKey(e => e.СкладId)
+                .OnDelete(DeleteBehavior.NoAction);
+            entity.HasMany(e => e.Расхождения)
+                .WithOne()
+                .HasForeignKey(e => e.КодРевизии)
+                .OnDelete(DeleteBehavior.Cascade);
             ConfigureAudit(entity);
         });
 
@@ -355,6 +367,16 @@ public class SkladContext : DbContext
             entity.Property(e => e.Название).HasMaxLength(100).IsRequired();
             entity.Property(e => e.Город).HasMaxLength(100);
             entity.Property(e => e.Телефон).HasMaxLength(36);
+            ConfigureAudit(entity);
+        });
+
+        modelBuilder.Entity<НастройкиКонтрагентов>(entity =>
+        {
+            entity.ToTable("НастройкиКонтрагентов");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).ValueGeneratedNever();
+            entity.Property(e => e.РазрешитьКлиентов).HasDefaultValue(true);
+            entity.Property(e => e.РазрешитьПоставщиков).HasDefaultValue(true);
             ConfigureAudit(entity);
         });
 

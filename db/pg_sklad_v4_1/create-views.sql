@@ -16,6 +16,7 @@
    Запуск: psql -d <db_name> -f create-views.sql
    ========================================================================== */
 
+DROP VIEW IF EXISTS "public"."vw_ОстаткиПоСкладам";
 DROP VIEW IF EXISTS "public"."vw_БалансКлиента";
 DROP VIEW IF EXISTS "public"."vw_ДвиженияПоСделке";
 DROP VIEW IF EXISTS "public"."vw_БалансСделкиПоставщика";
@@ -229,3 +230,29 @@ SELECT  d."КодСделки",
 FROM    "движения" AS d
 INNER JOIN "public"."Сделка" AS s ON s."КодСделки" = d."КодСделки"
 INNER JOIN "public"."Клиент" AS k ON k."Id" = d."КлиентId";
+
+/* ---------------------------------------------------------------------------
+   vw_ОстаткиПоСкладам — остаток = SUM(Приход.Quantity) - SUM(Расход.Quantity).
+   Нулевые остатки не отбрасываются: фильтр в запросе API.
+   ------------------------------------------------------------------------- */
+CREATE VIEW "public"."vw_ОстаткиПоСкладам"
+AS
+WITH "движения" AS
+(
+    SELECT  p."СкладId",
+            p."НоменклатураId",
+            p."Quantity"
+    FROM    "public"."Приход" AS p
+
+    UNION ALL
+
+    SELECT  r."СкладId",
+            r."НоменклатураId",
+            -r."Quantity"
+    FROM    "public"."Расход" AS r
+)
+SELECT  d."СкладId",
+        d."НоменклатураId",
+        sum(d."Quantity")::numeric(18, 3) AS "Quantity"
+FROM    "движения" AS d
+GROUP BY d."СкладId", d."НоменклатураId";

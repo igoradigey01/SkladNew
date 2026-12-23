@@ -6,7 +6,7 @@ public class Расход : AuditableEntity
     public Guid UETR { get; set; }
     public DateTime Date { get; set; }
     public int Type { get; set; }
-    public int КлиентId { get; set; }
+    public int? КлиентId { get; set; }
     public int? НакладнаяId { get; set; }
     public int НоменклатураId { get; set; }
     public int СкладId { get; set; }

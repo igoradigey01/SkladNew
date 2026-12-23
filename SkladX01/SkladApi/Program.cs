@@ -3,6 +3,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Http.Resilience;
 using HRDB.Data;
 using HRDB.Models;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Polly;
@@ -52,6 +53,8 @@ builder.Services.AddScoped<IСделкаПоставщикаRepository, Сдел
 builder.Services.AddScoped<IПолученныйТоварRepository, ПолученныйТоварRepository>();
 builder.Services.AddScoped<IОтданныеДеньгиRepository, ОтданныеДеньгиRepository>();
 builder.Services.AddScoped<IСкладRepository, СкладRepository>();
+builder.Services.AddScoped<IRevisionRepository, RevisionRepository>();
+builder.Services.AddScoped<IStockRepository, StockRepository>();
 builder.Services.AddScoped<IClientVoiceSearchService, ClientVoiceSearchService>();
 builder.Services.Configure<DeepSeekSettings>(
     builder.Configuration.GetSection(DeepSeekSettings.SectionName));
@@ -185,6 +188,11 @@ builder.Services.AddHostedService<ParsingQueueWorker>();
 builder.Services.AddScoped<IAuditLogRepository, AuditLogRepository>();
 builder.Services.AddScoped<IEmployeeContext, EmployeeContext>();
 builder.Services.AddScoped<IAuditService, AuditService>();
+builder.Services.AddScoped<ICounterpartyAccessService, CounterpartyAccessService>();
+builder.Services.AddScoped<ICounterpartyService, CounterpartyService>();
+builder.Services.AddScoped<EmployeeCardService>();
+builder.Services.AddScoped<IUserAdminService, UserAdminService>();
+builder.Services.AddScoped<IdentitySeedService>();
 
 // Настройки LLM из админки и единый статус для индикатора в шапке.
 builder.Services.AddSingleton<ILlmSettingsStore, LlmSettingsStore>();
@@ -256,10 +264,58 @@ builder.Services.AddIdentity<ApplicationUser, IdentityRole>(options =>
     {
         options.SignIn.RequireConfirmedAccount = false;
         options.User.RequireUniqueEmail = false;
+
+        // Удобные складские пароли и дефолтные admin/manager: минимум 4 символа,
+        // остальные требования Identity отключены.
+        options.Password.RequiredLength = 4;
+        options.Password.RequireDigit = false;
+        options.Password.RequireLowercase = false;
+        options.Password.RequireUppercase = false;
+        options.Password.RequireNonAlphanumeric = false;
     })
     .AddEntityFrameworkStores<HRContext>()
     .AddDefaultTokenProviders();
 
+// Для API не отдаём HTML-редирект на страницу входа: анонимный запрос — 401,
+// нехватка прав — 403.
+builder.Services.ConfigureApplicationCookie(options =>
+{
+    options.Events.OnRedirectToLogin = context =>
+    {
+        if (context.Request.Path.StartsWithSegments("/api"))
+        {
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return Task.CompletedTask;
+        }
+
+        context.Response.Redirect(context.RedirectUri);
+        return Task.CompletedTask;
+    };
+
+    options.Events.OnRedirectToAccessDenied = context =>
+    {
+        if (context.Request.Path.StartsWithSegments("/api"))
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return Task.CompletedTask;
+        }
+
+        context.Response.Redirect(context.RedirectUri);
+        return Task.CompletedTask;
+    };
+});
+
+// SkladApi работает за Caddy: без ForwardedHeaders приложение видит HTTP
+// и не выставляет Secure-cookie Identity при HTTPS на прокси.
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders =
+        ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.KnownIPNetworks.Clear();
+    options.KnownProxies.Clear();
+});
+
+builder.Services.AddAuthorization();
 builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
@@ -278,13 +334,26 @@ if (args.Any(arg => string.Equals(arg, "--migrate-media", StringComparison.Ordin
     return;
 }
 
+// Идемпотентный seed ролей и учётных записей по умолчанию (admin/manager).
+// Ошибки seed логируются внутри сервиса и не прерывают старт API.
+using (var seedScope = app.Services.CreateScope())
+{
+    await seedScope.ServiceProvider
+        .GetRequiredService<IdentitySeedService>()
+        .SeedAsync();
+}
+
 WarnIfWhisperMissing(app);
 LogLlmMode(app);
 
+app.UseForwardedHeaders();
 app.UseExceptionHandler();
 
-app.UseSwagger();
-app.UseSwaggerUI();
+if (app.Environment.IsDevelopment())
+{
+    app.UseSwagger();
+    app.UseSwaggerUI();
+}
 
 app.UseHttpsRedirection();
 app.UseAuthentication();

@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SkladApi.Dtos;
 using SkladApi.Repositories;
@@ -7,6 +8,7 @@ namespace SkladApi.Controllers;
 
 [ApiController]
 [Route("api/audit")]
+[Authorize(Roles = AppRoles.Admin)]
 public class AuditController : ControllerBase
 {
     private const int DefaultLimit = 50;
@@ -31,7 +33,10 @@ public class AuditController : ControllerBase
 
         if (canonicalType is null)
         {
-            return BadRequest("Неизвестный тип сущности. Ожидается invoice или payment.");
+            return BadRequest(
+                "Неизвестный тип сущности. Ожидается invoice, payment, " +
+                "supplier-invoice, supplier-payment, client, supplier, " +
+                "llm-settings, counterparty-settings или user.");
         }
 
         if (entityId <= 0)

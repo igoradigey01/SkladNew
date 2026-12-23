@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
 using Npgsql;
 using Microsoft.Extensions.Options;
 using Pgvector;
@@ -11,6 +12,7 @@ namespace SkladApi.Controllers;
 
 [ApiController]
 [Route("api/nomenclature")]
+[Authorize(Roles = AppRoles.AdminOrStorekeeper)]
 public class NomenclatureController : ControllerBase
 {
     // Ограничения "Номенклатура": длинные значения отклоняются PostgreSQL (22001).
@@ -238,6 +240,7 @@ public class NomenclatureController : ControllerBase
     /// и считает эмбеддинги для строк, где вектор пуст или неверной длины.
     /// </summary>
     [HttpPost("embeddings/rebuild")]
+    [Authorize(Roles = AppRoles.Admin)]
     public async Task<IActionResult> RebuildEmbeddings(
         [FromQuery] int batch = 16,
         CancellationToken cancellationToken = default)
@@ -364,6 +367,7 @@ public class NomenclatureController : ControllerBase
 
     /// <summary>Карточка товара для админки: фильтры по типу/группе/виду + поиск.</summary>
     [HttpGet("admin")]
+    [Authorize(Roles = AppRoles.Admin)]
     public async Task<ActionResult<IReadOnlyList<НоменклатураАдминDto>>> Admin(
         [FromQuery] string? q,
         [FromQuery] int? типId,
@@ -404,6 +408,7 @@ public class NomenclatureController : ControllerBase
 
     /// <summary>Полное сохранение карточки и характеристик (PUT).</summary>
     [HttpPut("{id:int}")]
+    [Authorize(Roles = AppRoles.Admin)]
     public async Task<IActionResult> UpdateCard(
         int id,
         [FromBody] ОбновитьНоменклатуруКарточкуDto? request,
@@ -537,6 +542,7 @@ public class NomenclatureController : ControllerBase
 
     /// <summary>Частичное изменение полей номенклатуры (PATCH).</summary>
     [HttpPatch("{id:int}")]
+    [Authorize(Roles = AppRoles.Admin)]
     public async Task<IActionResult> Update(
         int id,
         [FromBody] ИзменитьНоменклатуруDto? request,
@@ -596,6 +602,7 @@ public class NomenclatureController : ControllerBase
     /// в одной транзакции. Код должен быть уникальным (иначе 409).
     /// </summary>
     [HttpPost]
+    [Authorize(Roles = AppRoles.Admin)]
     public async Task<ActionResult> Create([FromBody] СоздатьНоменклатуруRequest? request)
     {
         if (request is null)

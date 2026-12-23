@@ -12,6 +12,7 @@ public class Сотрудник
     public string? Адрес { get; set; }
     public string? Телефон { get; set; }
     public int СпециальностьId { get; set; }
+    public Специальность? Специальность { get; set; }
 
     public ICollection<ApplicationUser> ApplicationUsers { get; set; } = new List<ApplicationUser>();
 }

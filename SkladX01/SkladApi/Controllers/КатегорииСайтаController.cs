@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using SkladApi.Dtos;
 using SkladApi.Services;
@@ -14,6 +15,7 @@ namespace SkladApi.Controllers;
 /// </summary>
 [ApiController]
 [Route("api/storefront/categories")]
+[Authorize(Roles = AppRoles.Admin)]
 public class КатегорииСайтаController : ControllerBase
 {
     private const int MaxNameLength = 150;
